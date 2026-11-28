@@ -5,11 +5,13 @@ os.environ["OPENRESOLVE_DATABASE_URL"] = "sqlite://"  # in-memory, before app im
 import pytest
 from fastapi.testclient import TestClient
 
+from openresolve.config import settings
 from openresolve.db import Base, SessionLocal, engine, init_db
 
 
 @pytest.fixture(autouse=True)
-def fresh_db():
+def fresh_db(monkeypatch):
+    monkeypatch.setattr(settings, "events_settle_seconds", 0)  # serve outbox rows at once in tests
     Base.metadata.drop_all(engine)
     init_db()
     yield

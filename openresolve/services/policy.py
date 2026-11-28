@@ -26,6 +26,7 @@ class Client:
     min_assurance: str = "A2"
     per_minute: int = 60
     dev_token: str | None = None
+    events: bool = False  # may read the revocation feed `GET /v1/events`
 
 
 class Authenticator(Protocol):
@@ -76,6 +77,16 @@ class ClientRegistry:
         """May `client` resolve from_provider -> to_provider for `purpose`?"""
         return purpose in client.purposes and (from_provider, to_provider) in client.allow
 
+    def may_read_events(self, client: Client) -> bool:
+        """May `client` read the identity change feed (`GET /v1/events`)?"""
+        return client.events
+
+
+def _parse_bool(value: object, client_id: object, key: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"client {client_id!r}: {key} must be true or false")
+    return value
+
 
 def _parse_client(raw: dict) -> Client:
     min_a = str(raw.get("min_assurance", "A2"))
@@ -88,6 +99,7 @@ def _parse_client(raw: dict) -> Client:
         min_assurance=min_a,
         per_minute=int((raw.get("quota") or {}).get("per_minute", 60)),
         dev_token=raw.get("dev_token"),
+        events=_parse_bool(raw.get("events", False), raw.get("id"), "events"),
     )
 
 

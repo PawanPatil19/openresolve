@@ -1,6 +1,6 @@
 .PHONY: install seed run test lint typecheck check
 install:
-	pip install -e ".[dev]"
+	pip install -e ".[server,dev]"
 seed:
 	python -m openresolve.seed
 run:

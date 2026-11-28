@@ -14,7 +14,7 @@
 ## Local checks
 
 ```sh
-pip install -e ".[dev]"
+pip install -e ".[server,dev]"
 make check   # ruff check . && mypy && python -m pytest -q
 ```
 

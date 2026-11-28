@@ -27,6 +27,13 @@ class Settings:
     # Dev mode mounts the stubbed self-service OAuth flow (no SSO in front of it). Never enable in production.
     dev_mode: bool = field(default_factory=lambda: os.getenv("OPENRESOLVE_DEV_MODE", "1") == "1")
     resolve_ttl_seconds: int = 900  # consumers may cache <= 15 min
+    # GET /v1/events only serves outbox rows at least this old. On Postgres a sequence id is allocated at
+    # INSERT, so a row can become visible after a row with a larger id; a cursor `id > after` would skip it.
+    # Waiting for rows to settle (transactions are assumed to commit within this window) closes that gap at
+    # the cost of delivering events this much later. Tests set 0.
+    events_settle_seconds: float = field(
+        default_factory=lambda: float(os.getenv("OPENRESOLVE_EVENTS_SETTLE_SECONDS", "5"))
+    )
     # Public base URL of this service (used to build OAuth/OIDC redirect URIs).
     base_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_BASE_URL", "http://localhost:8000"))
 

@@ -9,6 +9,7 @@ clients:
       - { from: github, to: microsoft }   # orgs on Outlook / Teams
       - { from: github, to: google }      # orgs on Gmail / Chat
     min_assurance: A2
+    events: true                          # may read GET /v1/events (revocations) to expire its cache
     quota: { per_minute: 600 }
 
   - id: cve-agent

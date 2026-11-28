@@ -1,0 +1,755 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenResolve",
+    "summary": "Standard identity resolution API: who is this person in that tool?",
+    "description": "**OpenResolve** is a standard identity resolution API: given a person's account in one tool,\nit returns the same person's account in another (for example GitHub user `12345` → Slack user\n`U0ALICE`).\n\nAnswers come from IdP-sourced people linked on **immutable provider ids**, each link carrying an\n**assurance level** (A3 provider-asserted, A2 self-claimed via OAuth, A1 admin-linked). Every call is\n**purpose-scoped, quota-limited and audited**, and every miss or denial returns the same\n`404 {\"detail\":\"not_found\"}`.\n\nUse it over HTTP, or from Python with `pip install openresolve`:\n`Client(...).resolve(\"github:12345\", to=\"slack\")`.\n\nThis spec covers the public `/v1` API only. The SCIM, admin, `/me` and console routes are\ninternal and are not part of it.\n",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/resolve": {
+      "post": {
+        "tags": [
+          "Resolve"
+        ],
+        "summary": "Resolve one identity",
+        "description": "Map a person's account in one provider to the same person's account in `to`.\n\nThe answer comes from IdP-sourced people linked on immutable ids. If the person has several\naccounts in `to`, the highest-assurance, most recently verified one wins. Costs 1 quota unit\nand writes one `access_log` row (`hit`, `miss`, `denied` or `throttled`).",
+        "operationId": "resolve_one_v1_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The person's account in `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown bearer token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Uniform not-found. Returned, with the identical body, when the subject is unknown, unlinked, revoked, frozen, inactive, below the assurance floor, **or** when the client is not permitted to make this call. Callers cannot tell these apart, so the API cannot be used to enumerate the directory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed request: bad ref, unknown field value, out-of-range parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client quota (`quota.per_minute` in `clients.yaml`) exhausted.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next unit of quota is available.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/resolve:batch": {
+      "post": {
+        "tags": [
+          "Resolve"
+        ],
+        "summary": "Resolve up to 50 identities",
+        "description": "Resolve up to 50 subjects; results are in request order, `null` for not found.\n\nEach subject costs 1 quota unit. If the client may not resolve this provider pair or purpose\nat all, the whole request gets the uniform 404 (each subject is logged `denied`).",
+        "operationId": "resolve_batch_v1_resolve_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "One result per subject, in request order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown bearer token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Uniform not-found. Returned, with the identical body, when the subject is unknown, unlinked, revoked, frozen, inactive, below the assurance floor, **or** when the client is not permitted to make this call. Callers cannot tell these apart, so the API cannot be used to enumerate the directory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed request: bad ref, unknown field value, out-of-range parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client quota (`quota.per_minute` in `clients.yaml`) exhausted.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next unit of quota is available.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "List identity change events",
+        "description": "Poll the feed of link changes, oldest first.\n\nUse it to invalidate cached resolve answers before their `fresh_until`: on `identity.revoked`,\n`person.deprovisioned` or `person.suspended`, drop every cached answer whose source or target is in\n`refs`; on `identity.linked` or `person.reactivated`, also drop cached \"not found\" answers for those\nproviders. Only refs of providers in the client's allowed pairs are served, grouped only as far as\nthe client could learn by resolving (see docs/api.md). Rows are served once they are\n`events_settle_seconds` old, so a late-committing transaction is not skipped by the cursor.\nOnly clients with `events: true` in `clients.yaml` may call it; others get the uniform 404.\nCosts 1 quota unit per call and writes one `access_log` row with purpose `events`.\nReading does not consume events: every consumer keeps its own cursor.",
+        "operationId": "list_events_v1_events_get",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Return events with `id` greater than this cursor.",
+              "default": 0,
+              "title": "After"
+            },
+            "description": "Return events with `id` greater than this cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Maximum number of events to return.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Maximum number of events to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events after the cursor, oldest first, and the next cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown bearer token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Uniform not-found. Returned, with the identical body, when the subject is unknown, unlinked, revoked, frozen, inactive, below the assurance floor, **or** when the client is not permitted to make this call. Callers cannot tell these apart, so the API cannot be used to enumerate the directory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed request: bad ref, unknown field value, out-of-range parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-client quota (`quota.per_minute` in `clients.yaml`) exhausted.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next unit of quota is available.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BatchIn": {
+        "properties": {
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_\\-]{0,31}$",
+            "title": "To",
+            "description": "Target provider, e.g. `slack`, `github`, `google`, `microsoft`."
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Purpose",
+            "description": "Why you are resolving. Must be one of the client's `purposes` in `clients.yaml`; logged."
+          },
+          "min_assurance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A1",
+                  "A2",
+                  "A3"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Assurance",
+            "description": "Optional assurance floor for this request. It can raise the client's configured `min_assurance`, never lower it."
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Subjects",
+            "description": "1 to 50 subject refs (long or short form)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "to",
+          "purpose",
+          "subjects"
+        ],
+        "title": "BatchIn",
+        "description": "Resolve up to 50 subjects from the same request context.",
+        "examples": [
+          {
+            "purpose": "ci-failure-notification",
+            "subjects": [
+              "github:12345",
+              "github:acme:67890"
+            ],
+            "to": "slack"
+          }
+        ]
+      },
+      "BatchOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ResolveOut"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "BatchOut",
+        "description": "Results in request order; `null` where the subject did not resolve.",
+        "examples": [
+          {
+            "results": [
+              {
+                "assurance": "A3",
+                "fresh_until": "2026-11-28T12:15:00Z",
+                "handle": "alice",
+                "ref": "slack:T0ACME:U0ALICE"
+              },
+              null
+            ]
+          }
+        ]
+      },
+      "EventOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Increasing event id; ids are not contiguous and one id may appear in several entries. Use the response's `next` as the following `after`."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "identity.linked",
+              "identity.revoked",
+              "person.deprovisioned",
+              "person.suspended",
+              "person.reactivated"
+            ],
+            "title": "Type",
+            "description": "`identity.linked`: a link was created or upgraded. `identity.revoked`: a link was removed. `person.deprovisioned`: the person was offboarded; `refs` lists every link the cascade revoked. `person.suspended`: the person's links stop resolving (they are kept). `person.reactivated`: the suspended person's links resolve again."
+          },
+          "refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Refs",
+            "description": "Affected accounts as `provider:tenant:external_id`."
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At",
+            "description": "UTC timestamp (ISO 8601, `Z`)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "refs",
+          "occurred_at"
+        ],
+        "title": "EventOut"
+      },
+      "EventsOut": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventOut"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "next": {
+            "type": "integer",
+            "title": "Next",
+            "description": "Cursor for the next call (`after=next`). Equals `after` when there are no new events."
+          }
+        },
+        "type": "object",
+        "required": [
+          "events",
+          "next"
+        ],
+        "title": "EventsOut",
+        "examples": [
+          {
+            "events": [
+              {
+                "id": 41,
+                "occurred_at": "2026-11-28T12:00:00Z",
+                "refs": [
+                  "slack:T0ACME:U0ALICE"
+                ],
+                "type": "identity.revoked"
+              },
+              {
+                "id": 44,
+                "occurred_at": "2026-11-28T12:01:30Z",
+                "refs": [
+                  "github:acme:12345",
+                  "slack:T0ACME:U0BOB"
+                ],
+                "type": "person.deprovisioned"
+              }
+            ],
+            "next": 44
+          }
+        ]
+      },
+      "NotFoundError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Error code: `unauthorized`, `not_found` or `rate_limited`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "NotFoundError",
+        "examples": [
+          {
+            "detail": "not_found"
+          }
+        ]
+      },
+      "RateLimitedError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Error code: `unauthorized`, `not_found` or `rate_limited`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "RateLimitedError",
+        "examples": [
+          {
+            "detail": "rate_limited"
+          }
+        ]
+      },
+      "ResolveIn": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "From",
+            "description": "Subject ref `provider:tenant:external_id` (e.g. `github:acme:12345`), or the short form `provider:external_id` which uses the server's default tenant for that provider."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_\\-]{0,31}$",
+            "title": "To",
+            "description": "Target provider, e.g. `slack`, `github`, `google`, `microsoft`."
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Purpose",
+            "description": "Why you are resolving. Must be one of the client's `purposes` in `clients.yaml`; logged."
+          },
+          "min_assurance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A1",
+                  "A2",
+                  "A3"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Assurance",
+            "description": "Optional assurance floor for this request. It can raise the client's configured `min_assurance`, never lower it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "purpose"
+        ],
+        "title": "ResolveIn",
+        "description": "Resolve one subject to the same person's account in another provider.",
+        "examples": [
+          {
+            "from": "github:12345",
+            "purpose": "ci-failure-notification",
+            "to": "slack"
+          },
+          {
+            "from": "github:acme:12345",
+            "min_assurance": "A3",
+            "purpose": "vuln-owner-lookup",
+            "to": "slack"
+          }
+        ]
+      },
+      "ResolveOut": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "title": "Ref",
+            "description": "Target account as `provider:tenant:external_id` (immutable id)."
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle",
+            "description": "Cached display handle (mutable; never use it as a key)."
+          },
+          "assurance": {
+            "type": "string",
+            "title": "Assurance",
+            "description": "Weaker of the two links' assurance levels: `A1`, `A2` or `A3`."
+          },
+          "fresh_until": {
+            "type": "string",
+            "title": "Fresh Until",
+            "description": "UTC timestamp (ISO 8601, `Z`). You may cache the answer until then; drop it earlier on a matching revocation event."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ref",
+          "handle",
+          "assurance",
+          "fresh_until"
+        ],
+        "title": "ResolveOut",
+        "description": "The person's account in the target provider.",
+        "examples": [
+          {
+            "assurance": "A2",
+            "fresh_until": "2026-11-28T12:15:00Z",
+            "handle": "alice",
+            "ref": "slack:T0ACME:U0ALICE"
+          }
+        ]
+      },
+      "UnauthorizedError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Error code: `unauthorized`, `not_found` or `rate_limited`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "UnauthorizedError",
+        "examples": [
+          {
+            "detail": "unauthorized"
+          }
+        ]
+      },
+      "ValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssue"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ValidationError",
+        "description": "FastAPI validation error body.",
+        "examples": [
+          {
+            "detail": [
+              {
+                "loc": [
+                  "body",
+                  "from"
+                ],
+                "msg": "Value error, ref must be provider:tenant:external_id or provider:external_id",
+                "type": "value_error"
+              }
+            ]
+          }
+        ]
+      },
+      "ValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Loc",
+            "description": "Where the problem is, e.g. `[\"body\", \"from\"]`."
+          },
+          "msg": {
+            "type": "string",
+            "title": "Msg"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationIssue"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "description": "Per-client bearer token registered in `config/clients.yaml`. Send `Authorization: Bearer <token>`.",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Resolve",
+      "description": "Map an account in one provider to the same person's account in another."
+    },
+    {
+      "name": "Events",
+      "description": "Feed of link changes (linked, revoked, deprovisioned) for cache invalidation."
+    }
+  ]
+}
