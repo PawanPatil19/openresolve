@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Admin{% endblock %} · OpenResolve</title>
   <link rel="stylesheet" href="/admin/static/admin.css">
+  {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% if authed %}
@@ -26,6 +27,7 @@
       </a>
       {% endfor %}
     </nav>
+    <p class="muted signed-in">Signed in as <strong class="admin-name">{{ admin_name }}</strong></p>
     <form method="post" action="/admin/logout" class="logout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>

@@ -77,6 +77,23 @@ class Settings:
         ]
     )
 
+    # --- Admin console SSO (same IdP as person SSO, redirect URI {base_url}/admin/callback) ----------
+    # An admin is someone whose ID token lists admin_group in the admin_groups_claim claim, or whose IdP
+    # subject (`sub`) or verified email is in admins. With neither set, admin SSO login is refused (503).
+    admin_group: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_GROUP", "").strip())
+    admin_groups_claim: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_GROUPS_CLAIM", "groups").strip() or "groups"
+    )
+    admins: list[str] = field(
+        default_factory=lambda: [a.strip() for a in os.getenv("OPENRESOLVE_ADMINS", "").split(",") if a.strip()]
+    )
+    # The HTML token-paste login at /admin/login. On in dev mode; elsewhere only with this set to 1.
+    # Bearer calls to /admin/api/* always accept the admin token (break-glass and automation).
+    admin_token_login: bool = field(default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_TOKEN_LOGIN", "0") == "1")
+    # Failed admin token attempts (console paste and /admin/api bearer) allowed per client IP per window.
+    admin_login_max_failures: int = 10
+    admin_login_window_seconds: int = 300
+
     # --- GitHub OAuth app for A2 self-claim --------------------------------------------------------
     github_oauth_client_id: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_OAUTH_CLIENT_ID", ""))
     github_oauth_client_secret: str = field(

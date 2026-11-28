@@ -106,7 +106,8 @@ SQLite file in the current directory. Point `OPENRESOLVE_CLIENTS_FILE` and `OPEN
 own for anything real. Without `OPENRESOLVE_DEV_MODE=1` the server refuses to start while it would use
 the public dev secrets, the demo registry, or any plain-text `dev_token`.
 
-- Admin console: http://localhost:8000/admin (token: `dev-admin-token`)
+- Admin console: http://localhost:8000/admin (token: `dev-admin-token`; token sign-in works in dev mode only,
+  production uses [Admin SSO](#admin-sso))
 - Public API docs: http://localhost:8000/docs (only `/v1`; SCIM, admin and `/me` routes are internal and
   left out of the spec)
 
@@ -221,6 +222,38 @@ dev mode off, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return 
 The link `state` is signed, expires after 10 minutes, is bound to the session person and to an HttpOnly cookie
 (which also holds the PKCE verifier and nonce), and is single-use.
 
+## Admin SSO
+
+The admin console at `/admin` signs in with the same OIDC IdP as person SSO (`OPENRESOLVE_OIDC_ISSUER`,
+`OPENRESOLVE_OIDC_CLIENT_ID`, `OPENRESOLVE_OIDC_CLIENT_SECRET`). It has its own flow cookie, state, nonce and PKCE
+verifier, and its own session cookie (`openresolve_admin`, path `/admin`). Register a second redirect URI:
+
+| Flow | Redirect URI |
+|---|---|
+| Admin sign-in (your IdP) | `{OPENRESOLVE_BASE_URL}/admin/callback` |
+
+Say who is an admin with one or both of:
+
+- `OPENRESOLVE_ADMIN_GROUP`: a group name. It must appear in the ID-token claim named by
+  `OPENRESOLVE_ADMIN_GROUPS_CLAIM` (default `groups`). In Okta, add a groups claim to the ID token. In Entra,
+  group claims are object ids unless you configure names.
+- `OPENRESOLVE_ADMINS`: a comma-separated allowlist. An entry with `@` matches the `email` claim only when
+  `email_verified` is true. Any other entry matches the IdP `sub` claim.
+
+With neither set, admin sign-in returns `503`. Someone who signs in but matches neither gets `403`.
+
+Each admin's actions are written to `link_event` as `admin:<verified email>`, or `admin:<sub>` when the token has
+no verified email. The console shows the signed-in admin's name.
+
+The shared `OPENRESOLVE_ADMIN_TOKEN` stays as a break-glass and automation path. It works as a bearer token for
+`/admin/api/*`, and those calls are audited as `admin:token`. The API does not accept the console cookie. Pasting
+the token into the console works only in dev mode, or with `OPENRESOLVE_ADMIN_TOKEN_LOGIN=1`. Rotating the token
+ends every token session. SSO sessions are not affected.
+
+Failed token attempts (console paste or API bearer) are limited to 10 per client IP per 5 minutes. After that the
+server returns `429` with `Retry-After`, even for the right token. Failures are stored in the `auth_failure` table,
+so the limit holds across replicas. Behind a proxy, run uvicorn with `--proxy-headers` so it sees the real client IP.
+
 ## Stubbed in this MVP
 
 | Stub | Production path |
@@ -248,7 +281,10 @@ listed in [CHANGELOG.md](CHANGELOG.md). Known gaps:
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
   its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
 - Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
-- The admin console uses one shared admin token. It has no admin SSO, no per-admin identity, no rate limit on login, and no dual approval for manual links.
+- Admins sign in with SSO (see [Admin SSO](#admin-sso)). Group membership and the allowlist are checked at sign-in
+  only, so a removed admin keeps access until the 8-hour session ends. There is no dual approval for manual links.
+- The failed-login limit is per client IP. Many users behind one NAT share a budget, and an attacker on that
+  address can lock out the break-glass token for 5 minutes.
 - PII encryption uses a local Fernet key. KMS envelope encryption is not wired.
 - 401 and 422 requests (resolve and events) are not written to `access_log`.
 
