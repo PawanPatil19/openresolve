@@ -8,11 +8,13 @@
   function of time in seconds, so video/render.mjs can step through it frame by frame.
   Open this file in a browser to preview it in real time (silent).
 
-  Timing is on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s) shared with video/music.py:
-  every slam, flash and particle burst below lands on a hit in the soundtrack.
+  Style: a restrained dev-tool product film. Dark neutral palette with one accent, smooth
+  ease-out motion (no overshoot), slow push-ins for depth, and UI drawn to look like the real
+  tools. Timing sits on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s) shared with
+  video/music.py; the scene changes at 4, 8, 16, 22, 32, 40 and 46 s are the musical sections.
 -->
 <style>
-  html, body { margin: 0; background: #0b0f1a; }
+  html, body { margin: 0; background: #09090b; }
   canvas { display: block; width: 100vw; height: auto; max-width: 1920px; }
 </style>
 </head>
@@ -23,51 +25,38 @@ const W = 1920, H = 1080, DURATION = 52;
 const ctx = document.getElementById('c').getContext('2d');
 
 const C = {
-  bg: '#0b0f1a', card: '#121a2b', border: '#243049', fg: '#e5e7eb', muted: '#9ca3af', dim: '#64748b',
-  accent: '#818cf8', accent2: '#4f46e5', pink: '#e879f9', cyan: '#22d3ee', red: '#f87171', green: '#34d399',
-  amber: '#fbbf24', code: '#030712', github: '#e5e7eb', slack: '#e879f9', google: '#60a5fa', microsoft: '#34d399',
+  bg: '#09090b', surface: '#111114', raised: '#16161a', border: '#27272a', line: '#3f3f46',
+  fg: '#fafafa', muted: '#a1a1aa', dim: '#71717a', accent: '#818cf8', accentSoft: 'rgba(129,140,248,0.14)',
+  ok: '#4ade80', bad: '#f87171', code: '#0c0c0f',
 };
 const SANS = 'Inter, "DejaVu Sans", sans-serif';
 const MONO = '"JetBrains Mono", "DejaVu Sans Mono", monospace';
 
-// ---- cues (seconds; keep in sync with video/music.py) --------------------------------------
-const GROOVE = 4;        // drums start with the logo slam
-const DROP = 22;         // OpenResolve appears
-const FLASHES = [[4, 0.9], [12, 0.45], [22, 1], [35.5, 0.3], [37, 0.35], [46, 1], [50, 0.5]];
-const SHAKES = [[4, 14], [8, 8], [12, 22], [18, 12], [18.5, 12], [19, 12], [22, 26], [43.5, 16], [46, 22], [50, 10]];
-const BURSTS = [
-  [4.0, 960, 470, 70, 'ring'], [22.0, 960, 540, 140, 'ring'], [22.5, 960, 590, 50, 'ring'],
-  [37.0, 1700, 650, 90, 'confetti'], [46.0, 960, 360, 140, 'ring'], [50.0, 960, 540, 160, 'confetti'],
-];
-const PULSE_ON = [[GROOVE, 20], [DROP, 45], [46, 50]]; // ranges where the background pulses on the kick
+// Scene boundaries (seconds). Keep in sync with the sections in video/music.py.
+const SCENES = { hook: [0, 4], logo: [4, 8], problem: [8, 16], fixes: [16, 22], reveal: [22, 32], code: [32, 40], trust: [40, 46], outro: [46, 52] };
 
 // ---- easing ---------------------------------------------------------------------------------
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const prog = (t, a, b) => clamp((t - a) / (b - a));
 const lerp = (a, b, x) => a + (b - a) * x;
-const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const quartOut = (x) => 1 - Math.pow(1 - x, 4);
 const expoOut = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
-const expoIn = (x) => (x <= 0 ? 0 : Math.pow(2, 10 * x - 10));
-const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-// Damped spring: overshoots then settles. 0 -> 1.
-const spring = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(13 * x));
-const pop = (t, a, d = 0.6) => spring(prog(t, a, a + d));
-// Scene envelope: whip in from the right, whip out to the left.
-function whip(t, a, b) {
-  const i = prog(t, a, a + 0.35), o = prog(t, b - 0.25, b);
-  return { alpha: Math.min(clamp(i * 3), 1 - o), x: (1 - expoOut(i)) * 520 - expoIn(o) * 620, blur: Math.max(1 - i, o) };
-}
-function rand(seed) { const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
+const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+// Reveal progress for an element that appears at `a` over `d` seconds.
+const rev = (t, a, d = 0.7) => quartOut(prog(t, a, a + d));
 
 // ---- drawing helpers ------------------------------------------------------------------------
 function alpha(a, fn) { if (a <= 0.001) return; ctx.save(); ctx.globalAlpha *= Math.min(1, a); fn(); ctx.restore(); }
-function scaled(x, y, s, fn) { if (s <= 0.001) return; ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.translate(-x, -y); fn(); ctx.restore(); }
+// Fade in while rising `rise` px.
+function enter(t, a, fn, rise = 22, d = 0.7) {
+  const k = rev(t, a, d);
+  alpha(k, () => { ctx.save(); ctx.translate(0, (1 - k) * rise); fn(k); ctx.restore(); });
+}
 function text(s, x, y, o = {}) {
   ctx.save();
   ctx.font = `${o.weight || 500} ${o.size || 32}px ${o.font || SANS}`;
   ctx.fillStyle = o.color || C.fg; ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.base || 'alphabetic';
   if (o.spacing) ctx.letterSpacing = o.spacing + 'px';
-  if (o.glow) { ctx.shadowColor = o.glow; ctx.shadowBlur = o.glowSize || 40; }
   ctx.fillText(s, x, y);
   const w = ctx.measureText(s).width;
   ctx.restore();
@@ -77,570 +66,419 @@ function measure(s, size, weight = 500, font = SANS, spacing = 0) {
   ctx.save(); ctx.font = `${weight} ${size}px ${font}`; if (spacing) ctx.letterSpacing = spacing + 'px';
   const w = ctx.measureText(s).width; ctx.restore(); return w;
 }
-function rrect(x, y, w, h, r, fill, stroke, lw = 2) {
+function rrect(x, y, w, h, r, fill, stroke, lw = 1.5) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
 }
-function card(x, y, w, h, o = {}) {
-  ctx.save(); ctx.shadowColor = o.glow || 'rgba(0,0,0,0.5)'; ctx.shadowBlur = o.glow ? 50 : 40; ctx.shadowOffsetY = o.glow ? 0 : 18;
-  rrect(x, y, w, h, o.r || 22, o.fill || C.card); ctx.restore();
-  rrect(x, y, w, h, o.r || 22, null, o.stroke || C.border, o.lw || 2);
+// A UI panel: soft shadow, hairline border, faint top highlight.
+function panel(x, y, w, h, o = {}) {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 60; ctx.shadowOffsetY = 24;
+  rrect(x, y, w, h, o.r || 14, o.fill || C.surface); ctx.restore();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(0.25, 'rgba(255,255,255,0.03)'); g.addColorStop(1, 'rgba(255,255,255,0.02)');
+  rrect(x, y, w, h, o.r || 14, null, o.stroke || g, o.lw || 1.5);
+}
+function titleBar(x, y, w, label) {
+  ctx.fillStyle = C.border; ctx.fillRect(x, y + 52, w, 1);
+  ['#3f3f46', '#3f3f46', '#3f3f46'].forEach((c, i) => { ctx.beginPath(); ctx.arc(x + 26 + i * 20, y + 26, 6, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); });
+  text(label, x + w / 2, y + 33, { size: 20, weight: 500, color: C.dim, align: 'center', font: MONO });
 }
 function dot(x, y, r, color) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
-function pill(s, cx, cy, o = {}) {
-  const size = o.size || 28, padX = o.padX || 26, h = o.h || size * 2;
-  const w = measure(s, size, o.weight || 600, o.font || SANS) + padX * 2;
-  ctx.save(); if (o.glow) { ctx.shadowColor = o.glow; ctx.shadowBlur = 30; }
-  rrect(cx - w / 2, cy - h / 2, w, h, h / 2, o.fill || 'rgba(129,140,248,0.14)', o.stroke || 'rgba(129,140,248,0.55)', 2);
-  ctx.restore();
-  text(s, cx, cy + 1, { size, weight: o.weight || 600, color: o.color || C.accent, align: 'center', base: 'middle', font: o.font });
+function tag(s, x, y, o = {}) {
+  const size = o.size || 20, padX = o.padX || 12, h = o.h || size + 16;
+  const w = measure(s, size, o.weight || 600, o.font || MONO) + padX * 2;
+  const left = o.align === 'center' ? x - w / 2 : x;
+  rrect(left, y - h / 2, w, h, o.r ?? 7, o.fill || 'rgba(255,255,255,0.04)', o.stroke || C.border, 1.5);
+  text(s, left + w / 2, y + 1, { size, weight: o.weight || 600, color: o.color || C.muted, align: 'center', base: 'middle', font: o.font || MONO });
   return w;
 }
-function eyebrow(s, t, a, b) {
-  const k = pop(t, a, 0.5);
-  alpha(Math.min(clamp(k * 2), 1 - prog(t, b - 0.25, b)), () =>
-    scaled(W / 2, 140, lerp(0.6, 1, k), () => text(s, W / 2, 150, { size: 28, weight: 800, color: C.accent, align: 'center', spacing: 8, glow: 'rgba(129,140,248,0.8)', glowSize: 24 })));
-}
-function caption(s, t, a, b) {
-  const k = pop(t, a, 0.5), out = prog(t, b - 0.25, b);
-  alpha(Math.min(clamp(k * 2), 1 - out), () => {
-    const size = 38, w = measure(s, size, 700) + 72, h = 84, y = 960 + (1 - clamp(k)) * 30 + out * 20;
-    scaled(W / 2, y, lerp(0.9, 1, k), () => {
-      rrect(W / 2 - w / 2, y - h / 2, w, h, 20, 'rgba(3,7,18,0.85)', 'rgba(129,140,248,0.4)', 2);
-      text(s, W / 2, y + 2, { size, weight: 700, color: C.fg, align: 'center', base: 'middle' });
-    });
-  });
-}
-function arrow(x1, y1, x2, y2, color, lw = 6, dash) {
-  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round';
-  ctx.shadowColor = color; ctx.shadowBlur = 16;
-  if (dash) ctx.setLineDash(dash);
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
-  const ang = Math.atan2(y2 - y1, x2 - x1), s = 24;
-  ctx.beginPath(); ctx.moveTo(x2 + Math.cos(ang) * 6, y2 + Math.sin(ang) * 6);
-  ctx.lineTo(x2 - Math.cos(ang - 0.45) * s, y2 - Math.sin(ang - 0.45) * s);
-  ctx.lineTo(x2 - Math.cos(ang + 0.45) * s, y2 - Math.sin(ang + 0.45) * s);
-  ctx.closePath(); ctx.fill(); ctx.restore();
-}
-function logo(cx, cy, size, gap = 0, glow = 0.55) {
+function logo(cx, cy, size) {
   const k = size / 32;
-  ctx.save(); ctx.shadowColor = `rgba(129,140,248,${glow})`; ctx.shadowBlur = 90 * k / 8;
-  const g = ctx.createLinearGradient(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2);
-  g.addColorStop(0, '#6366f1'); g.addColorStop(1, '#4338ca');
+  ctx.save(); ctx.shadowColor = 'rgba(99,102,241,0.35)'; ctx.shadowBlur = 40 * k / 4;
+  const g = ctx.createLinearGradient(cx, cy - size / 2, cx, cy + size / 2);
+  g.addColorStop(0, '#6366f1'); g.addColorStop(1, '#4f46e5');
   rrect(cx - size / 2, cy - size / 2, size, size, 7 * k, g); ctx.restore();
   ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * k;
-  for (const dx of [-5 * k - gap, 5 * k + gap]) { ctx.beginPath(); ctx.arc(cx + dx, cy, 4.5 * k, 0, Math.PI * 2); ctx.stroke(); }
+  for (const dx of [-5 * k, 5 * k]) { ctx.beginPath(); ctx.arc(cx + dx, cy, 4.5 * k, 0, Math.PI * 2); ctx.stroke(); }
   ctx.restore();
 }
-// Speed streaks that sell a whip transition.
-function streaks(t, at) {
-  const k = prog(t, at - 0.15, at + 0.3);
-  if (k <= 0 || k >= 1) return;
-  alpha(Math.sin(k * Math.PI) * 0.7, () => {
-    for (let i = 0; i < 26; i++) {
-      const y = rand(at * 7 + i) * H, len = 300 + rand(i + at) * 700, x = lerp(W + 200, -900, (k + rand(i * 3.1) * 0.4));
-      ctx.fillStyle = i % 3 ? 'rgba(129,140,248,0.55)' : 'rgba(232,121,249,0.5)';
-      ctx.fillRect(x, y, len, 2 + rand(i * 9) * 4);
-    }
-  });
+// Section label, e.g. "01 — The problem".
+function kicker(n, s, t, a) {
+  enter(t, a, () => {
+    text(n, 160, 150, { size: 22, weight: 600, color: C.accent, font: MONO });
+    ctx.fillStyle = C.line; ctx.fillRect(208, 142, 40, 1.5);
+    text(s.toUpperCase(), 264, 150, { size: 22, weight: 600, color: C.muted, spacing: 3 });
+  }, 10);
 }
-
-// ---- global effects -------------------------------------------------------------------------
-function beatPulse(t) {
-  for (const [a, b] of PULSE_ON) if (t >= a && t < b) return Math.exp(-((t - a) % 0.5) / 0.12);
-  return 0;
-}
-function cameraShake(t) {
-  let dx = 0, dy = 0, zoom = 1;
-  for (const [at, amp] of SHAKES) {
-    const d = t - at;
-    if (d < 0 || d > 0.6) continue;
-    const e = Math.exp(-d / 0.12) * amp;
-    dx += Math.sin(d * 90 + at) * e; dy += Math.cos(d * 75 + at * 2) * e;
-    zoom += 0.04 * Math.exp(-d / 0.15) * (amp / 20);
-  }
-  return { dx, dy, zoom: zoom + beatPulse(t) * 0.006 };
-}
-function background(t) {
-  const drop = expoOut(prog(t, DROP, DROP + 0.6)) * (1 - prog(t, 40, 40.5) * 0.4);
-  ctx.fillStyle = C.bg; ctx.fillRect(-60, -60, W + 120, H + 120);
-  const p = beatPulse(t);
-  const glows = [
-    [lerp(300, 700, (Math.sin(t * 0.4) + 1) / 2), lerp(200, 420, (Math.cos(t * 0.33) + 1) / 2), `rgba(79,70,229,${0.24 + 0.12 * p})`],
-    [lerp(1300, 1650, (Math.cos(t * 0.3) + 1) / 2), lerp(650, 900, (Math.sin(t * 0.36) + 1) / 2), `rgba(232,121,249,${0.06 + 0.16 * drop + 0.08 * p * drop})`],
-    [lerp(1200, 1500, (Math.sin(t * 0.25) + 1) / 2), lerp(150, 300, (Math.cos(t * 0.28) + 1) / 2), `rgba(34,211,238,${0.1 * drop + 0.05 * p * drop})`],
-  ];
-  for (const [x, y, col] of glows) {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, 800 + 60 * p);
-    g.addColorStop(0, col); g.addColorStop(1, 'rgba(11,15,26,0)');
-    ctx.fillStyle = g; ctx.fillRect(-60, -60, W + 120, H + 120);
-  }
-  const s = 2 + p * 1.5;
-  ctx.fillStyle = `rgba(148,163,184,${0.07 + 0.08 * p})`;
-  const off = (t * 24) % 48;
-  for (let y = -48 + off; y < H + 48; y += 48) for (let x = 24; x < W; x += 48) ctx.fillRect(x - s / 2, y - s / 2, s, s);
-}
-function particles(t) {
-  for (const [at, x0, y0, n, kind] of BURSTS) {
-    const d = t - at;
-    if (d < 0 || d > 2.2) continue;
-    for (let i = 0; i < n; i++) {
-      const ang = rand(at + i * 1.7) * Math.PI * 2, speed = 500 + rand(at * 3 + i) * 1100;
-      const drag = (1 - Math.exp(-d * 2.6)) / 2.6;
-      const x = x0 + Math.cos(ang) * speed * drag, y = y0 + Math.sin(ang) * speed * drag + (kind === 'confetti' ? 420 * d * d : 60 * d * d);
-      const life = 1 - d / (1.2 + rand(i * 5 + at) * 1.0);
-      if (life <= 0) continue;
-      const col = [C.accent, C.pink, C.cyan, C.amber, '#ffffff', C.green][Math.floor(rand(i * 13 + at) * 6)];
-      alpha(life, () => {
-        if (kind === 'confetti') {
-          ctx.save(); ctx.translate(x, y); ctx.rotate(d * 8 * (rand(i) - 0.5) * 3 + i);
-          ctx.fillStyle = col; ctx.fillRect(-8, -4, 16, 8); ctx.restore();
-        } else {
-          ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 14; dot(x, y, 3 + rand(i * 7) * 5, col); ctx.restore();
-        }
-      });
-    }
-    if (kind === 'ring') {
-      const r = expoOut(clamp(d / 0.7)) * 900;
-      alpha(1 - clamp(d / 0.7), () => { ctx.beginPath(); ctx.arc(x0, y0, r, 0, Math.PI * 2); ctx.strokeStyle = C.accent; ctx.lineWidth = 6; ctx.stroke(); });
-    }
-  }
-}
-function flashes(t) {
-  let a = 0;
-  for (const [at, amp] of FLASHES) { const d = t - at; if (d >= 0 && d < 0.6) a = Math.max(a, amp * Math.exp(-d / 0.09)); }
-  if (a > 0.01) { ctx.fillStyle = `rgba(255,255,255,${a * 0.85})`; ctx.fillRect(-60, -60, W + 120, H + 120); }
-}
-function vignette() {
-  const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, H * 1.05);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.45)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-}
-
-// ---- 0-4: kinetic hook ----------------------------------------------------------------------
-function sceneHook(t) {
-  const words = [['Who', 0.0, C.fg], ['is this', 0.5, C.fg], ['person', 1.0, C.accent], ['in', 1.5, C.fg], ['that tool?', 2.0, C.pink]];
-  const exit = expoIn(prog(t, 3.55, 3.95));
-  ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(1 + exit * 2.5, 1 + exit * 2.5); ctx.translate(-W / 2, -H / 2);
-  alpha(1 - exit, () => {
-    const size = 150;
-    const line1 = words.slice(0, 3), line2 = words.slice(3);
-    [[line1, 470], [line2, 650]].forEach(([line, y]) => {
-      const gap = 40, widths = line.map(([w]) => measure(w, size, 900, SANS, -4));
-      let x = W / 2 - (widths.reduce((a, b) => a + b, 0) + gap * (line.length - 1)) / 2;
-      line.forEach(([w, at, col], i) => {
-        const k = pop(t, at, 0.55);
-        const cx = x + widths[i] / 2; x += widths[i] + gap;
-        if (k <= 0) return;
-        const wob = Math.sin((t - at) * 3 + i) * 3;
-        ctx.save(); ctx.translate(cx, y - 50 + wob); ctx.rotate((1 - clamp(k)) * (i % 2 ? 0.25 : -0.25)); ctx.scale(lerp(2.4, 1, clamp(k)) * (k > 1 ? k : 1), lerp(2.4, 1, clamp(k)) * (k > 1 ? k : 1));
-        text(w, 0, 50, { size, weight: 900, color: col, align: 'center', spacing: -4, glow: col === C.fg ? null : col, glowSize: 50 });
-        ctx.restore();
-      });
-    });
-  });
-  ctx.restore();
-}
-
-// ---- 4-8: logo slam -------------------------------------------------------------------------
-function sceneLogo(t) {
-  const S = 4, E = 8;
-  const w = whip(t, S - 0.01, E);
-  alpha(w.alpha, () => {
-    ctx.save(); ctx.translate(w.x, 0);
-    const k = pop(t, S, 0.7);
-    const gap = (1 - expoOut(prog(t, S + 0.1, S + 0.5))) * 14;
-    scaled(W / 2, 400, lerp(3, 1, clamp(k)) * (k > 1 ? k : 1), () => {
-      ctx.save(); ctx.translate(W / 2, 400); ctx.rotate((1 - clamp(k)) * -0.6); logo(0, 0, 230, gap, 0.6 + 0.4 * beatPulse(t)); ctx.restore();
-    });
-    const word = 'OpenResolve';
-    let x = W / 2 - measure(word, 130, 900, SANS, -3) / 2;
-    [...word].forEach((ch, i) => {
-      const at = S + 0.5 + i * 0.045, lk = pop(t, at, 0.5);
-      const cw = measure(ch, 130, 900, SANS, -3);
-      if (lk > 0) alpha(clamp(lk * 2), () => text(ch, x, 690 - (1 - clamp(lk)) * 120 - (lk > 1 ? (lk - 1) * 60 : 0), { size: 130, weight: 900, spacing: -3, color: '#fff' }));
-      x += cw;
-    });
-    const tk = pop(t, S + 1.5, 0.5);
-    alpha(clamp(tk * 2), () => scaled(W / 2, 780, lerp(0.7, 1, clamp(tk)), () => pill('Who is this person in that tool? Ask OpenResolve.', W / 2, 790, { size: 34, color: C.fg, glow: 'rgba(129,140,248,0.6)' })));
+function caption(s, t, a, b) {
+  const k = Math.min(rev(t, a, 0.5), 1 - inOut(prog(t, b - 0.35, b)));
+  alpha(k, () => {
+    const size = 34, y = 975;
+    const w = measure(s, size, 500);
+    ctx.save(); ctx.translate(0, (1 - k) * 10);
+    ctx.fillStyle = C.accent; ctx.fillRect(W / 2 - w / 2 - 28, y - 18, 3, 36);
+    text(s, W / 2 - w / 2, y + 1, { size, weight: 500, color: '#e4e4e7', base: 'middle' });
     ctx.restore();
+  });
+}
+function typed(s, t, a, cps) { return s.slice(0, Math.max(0, Math.floor((t - a) * cps))); }
+
+// Scene envelope: crossfade with a gentle depth move (in from 1.03, out to 0.98) and a slow push-in.
+function scene(t, [a, b], fn, opts = {}) {
+  const fin = opts.fadeIn ?? 0.5, fout = opts.fadeOut ?? 0.45;
+  const i = quartOut(prog(t, a, a + fin)), o = inOut(prog(t, b - fout, b));
+  const a1 = Math.min(i, 1 - o);
+  if (a1 <= 0.001) return;
+  const s = lerp(1.03, 1, i) * lerp(1, 0.98, o) * (1 + 0.025 * prog(t, a, b));
+  alpha(a1, () => { ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(s, s); ctx.translate(-W / 2, -H / 2); fn(); ctx.restore(); });
+}
+
+// ---- background -----------------------------------------------------------------------------
+function background(t) {
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const reveal = rev(t, 22, 1.5) * (1 - rev(t, 51, 1));
+  // faint accent light from the top, a little stronger after the reveal
+  const g = ctx.createRadialGradient(W / 2, -200, 0, W / 2, -200, 1300);
+  g.addColorStop(0, `rgba(99,102,241,${0.16 + 0.08 * reveal})`); g.addColorStop(1, 'rgba(9,9,11,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // hairline grid drifting slowly (parallax layer), faded towards the edges
+  const off = (t * 8) % 80;
+  ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.035)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = -80 + off; x < W + 80; x += 80) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let y = -80 + off * 0.5; y < H + 80; y += 80) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke(); ctx.restore();
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 1.0);
+  v.addColorStop(0, 'rgba(9,9,11,0)'); v.addColorStop(1, 'rgba(9,9,11,0.95)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+// ---- 0-4: hook ------------------------------------------------------------------------------
+function sceneHook(t) {
+  scene(t, SCENES.hook, () => {
+    const words = ['Who', 'is', 'this', 'person', 'in', 'that', 'tool?'];
+    const at = [0.1, 0.35, 0.6, 0.85, 1.35, 1.6, 1.85];
+    const size = 104, gap = 26;
+    const widths = words.map((w) => measure(w, size, 700, SANS, -3));
+    let x = W / 2 - (widths.reduce((a, b) => a + b, 0) + gap * (words.length - 1)) / 2;
+    words.forEach((w, i) => {
+      const k = rev(t, at[i], 0.8);
+      alpha(k, () => text(w, x, 520 + (1 - k) * 26, { size, weight: 700, spacing: -3, color: i >= 5 ? C.accent : C.fg }));
+      x += widths[i] + gap;
+    });
+    enter(t, 2.5, () => {
+      const s1 = 'github:12345', s2 = 'slack:?';
+      const w1 = measure(s1, 30, 500, MONO), w2 = measure(s2, 30, 500, MONO), gapx = 90;
+      let xx = W / 2 - (w1 + gapx + w2) / 2;
+      text(s1, xx, 640, { size: 30, color: C.muted, font: MONO });
+      ctx.fillStyle = C.line; ctx.fillRect(xx + w1 + 20, 630, gapx - 40, 1.5);
+      text(s2, xx + w1 + gapx, 640, { size: 30, color: C.dim, font: MONO });
+    }, 12);
+  }, { fadeIn: 0.01 });
+}
+
+// ---- 4-8: logo ------------------------------------------------------------------------------
+function sceneLogo(t) {
+  scene(t, SCENES.logo, () => {
+    const k = rev(t, 4.0, 1.0);
+    alpha(k, () => { ctx.save(); ctx.translate(W / 2, 400); const s = lerp(0.94, 1, k); ctx.scale(s, s); logo(0, 0, 150); ctx.restore(); });
+    const wk = rev(t, 4.35, 1.0);
+    alpha(wk, () => text('OpenResolve', W / 2, 600 + (1 - wk) * 16, { size: 112, weight: 700, align: 'center', spacing: lerp(4, -3.5, wk) }));
+    enter(t, 5.0, () => text('Identity resolution for every tool your company runs.', W / 2, 680, { size: 36, weight: 400, color: C.muted, align: 'center' }), 14);
   });
 }
 
 // ---- 8-16: the problem ----------------------------------------------------------------------
 function sceneProblem(t) {
-  const S = 8, E = 16;
-  const w = whip(t, S, E);
-  alpha(w.alpha, () => {
-    ctx.save(); ctx.translate(w.x, 0);
-    eyebrow('THE PROBLEM', t, S + 0.1, E);
-    const ci = pop(t, S, 0.6);
-    scaled(530, 435, clamp(ci, 0, 1.2) , () => {
-      card(200, 300, 660, 270, { stroke: 'rgba(248,113,113,0.6)', glow: `rgba(248,113,113,${0.25 + 0.25 * beatPulse(t)})` });
-      dot(250, 352, 11, C.red);
-      text('CI  ·  build #4821', 278, 362, { size: 30, weight: 700 });
-      text('main', 800, 362, { size: 24, weight: 600, color: C.dim, align: 'right', font: MONO });
-      text('✗ BUILD FAILED', 240, 446, { size: 52, weight: 900, color: C.red, glow: 'rgba(248,113,113,0.7)', glowSize: 30 });
-      text('commit a1b2c3f by github:12345', 240, 515, { size: 27, weight: 500, color: C.muted, font: MONO });
+  const S = 8;
+  kicker('01', 'The problem', t, S + 0.2);
+  scene(t, SCENES.problem, () => {
+    // CI run panel
+    enter(t, S + 0.3, () => {
+      const x = 160, y = 230, w = 760, h = 440;
+      panel(x, y, w, h); titleBar(x, y, w, 'ci.yml · run #4821');
+      dot(x + 40, y + 104, 9, C.bad);
+      text('test', x + 62, y + 113, { size: 30, weight: 600 });
+      tag('failed', x + w - 40 - measure('failed', 20, 600, MONO) - 24, y + 104, { color: C.bad, stroke: 'rgba(248,113,113,0.4)', fill: 'rgba(248,113,113,0.08)' });
+      const steps = [['Set up job', true], ['Install dependencies', true], ['Run pytest', false], ['Notify author', null]];
+      steps.forEach(([s, ok], i) => {
+        const yy = y + 180 + i * 56;
+        enter(t, S + 0.7 + i * 0.25, () => {
+          text(ok === true ? '✓' : ok === false ? '✕' : '…', x + 44, yy, { size: 24, weight: 700, color: ok === true ? C.dim : ok === false ? C.bad : C.accent, font: MONO });
+          text(s, x + 84, yy, { size: 26, weight: 500, color: ok === false ? C.fg : C.muted });
+          if (ok === false) text('2 failed', x + w - 40, yy, { size: 22, color: C.bad, align: 'right', font: MONO });
+        }, 8, 0.5);
+      });
+      text('commit a1b2c3f · author github:12345', x + 44, y + h - 30, { size: 22, color: C.dim, font: MONO });
     });
-    const ar = expoOut(prog(t, S + 1.0, S + 1.4));
-    const bad = t > S + 4;
-    if (ar > 0) arrow(880, 435, lerp(880, 1040, ar), 435, bad ? C.red : C.accent, 7, bad ? [14, 12] : null);
-    const sl = pop(t, S + 1.5, 0.6);
-    scaled(1390, 435, clamp(sl, 0, 1.2), () => {
-      card(1060, 300, 660, 270);
-      dot(1110, 352, 11, C.slack);
-      text('Slack  ·  direct message', 1138, 362, { size: 30, weight: 700 });
-      text('DM the author', 1100, 446, { size: 46, weight: 800 });
-      const q = 0.5 + 0.5 * Math.sin(t * 12);
-      alpha(bad ? 1 : q, () => text('to: ???', 1100, 515, { size: 32, weight: 700, color: C.amber, font: MONO }));
+    // Slack lookup panel
+    enter(t, S + 1.5, () => {
+      const x = 1000, y = 230, w = 760, h = 440;
+      panel(x, y, w, h); titleBar(x, y, w, 'Slack · new message');
+      text('To:', x + 40, y + 116, { size: 26, color: C.dim });
+      rrect(x + 96, y + 84, w - 136, 50, 8, C.code, C.border);
+      text(typed('alice.codes@gmail.com', t, S + 2.2, 20), x + 114, y + 117, { size: 24, color: C.fg, font: MONO });
+      enter(t, S + 3.6, () => {
+        rrect(x + 96, y + 150, w - 136, 120, 10, C.raised, C.border);
+        text('No member matches this email', x + 124, y + 200, { size: 24, weight: 600, color: C.fg });
+        text('Slack knows alice@acme.com', x + 124, y + 240, { size: 22, color: C.muted, font: MONO });
+      }, 8);
+      enter(t, S + 4.2, () => {
+        const yy = y + 340;
+        text('GitHub', x + 40, yy, { size: 20, weight: 600, color: C.dim, spacing: 1 });
+        text('alice.codes@gmail.com', x + 40, yy + 40, { size: 24, color: C.fg, font: MONO });
+        text('≠', x + 400, yy + 40, { size: 34, weight: 600, color: C.bad, align: 'center' });
+        text('Slack', x + 460, yy, { size: 20, weight: 600, color: C.dim, spacing: 1 });
+        text('alice@acme.com', x + 460, yy + 40, { size: 24, color: C.fg, font: MONO });
+      }, 8);
     });
-    const e1 = pop(t, S + 3.0, 0.6), e2 = pop(t, S + 3.5, 0.6);
-    alpha(clamp(e1 * 2), () => scaled(530, 712, clamp(e1, 0, 1.2), () => {
-      text('GitHub email', 530, 650, { size: 24, weight: 700, color: C.dim, align: 'center', spacing: 3 });
-      pill('alice.codes@gmail.com', 530, 712, { size: 32, font: MONO, color: C.fg, fill: 'rgba(229,231,235,0.06)', stroke: C.border });
-    }));
-    alpha(clamp(e2 * 2), () => scaled(1390, 712, clamp(e2, 0, 1.2), () => {
-      text('Slack email', 1390, 650, { size: 24, weight: 700, color: C.dim, align: 'center', spacing: 3 });
-      pill('alice@acme.com', 1390, 712, { size: 32, font: MONO, color: C.fg, fill: 'rgba(232,121,249,0.1)', stroke: 'rgba(232,121,249,0.5)' });
-    }));
-    const ne = pop(t, S + 4.0, 0.6);
-    if (ne > 0) {
-      ctx.save(); ctx.translate(960, 712); ctx.scale(ne * 1.0, ne * 1.0); ctx.rotate((1 - clamp(ne)) * 1.5);
-      dot(0, 0, 70, 'rgba(248,113,113,0.2)');
-      text('≠', 0, 6, { size: 120, weight: 900, color: C.red, align: 'center', base: 'middle', glow: C.red, glowSize: 40 });
-      ctx.restore();
-    }
-    ctx.restore();
   });
-  caption('CI fails. The bot has to DM the author on Slack.', t, S + 0.4, S + 3.9);
-  caption("But their GitHub email doesn't match their Slack email.", t, S + 4.1, E - 0.1);
+  caption('A CI job fails, and the bot has to message the author on Slack.', t, S + 0.5, S + 4.0);
+  caption("Their GitHub email doesn't match their Slack email.", t, S + 4.2, 15.9);
 }
 
-// ---- 16-22: the usual fixes + build ---------------------------------------------------------
+// ---- 16-22: the usual fixes -----------------------------------------------------------------
 function sceneFixes(t) {
-  const S = 16, E = DROP;
-  const w = whip(t, S, E - 0.02);
-  const items = [
-    ['users.yaml', 'Mapping file', 'stale for 14 months'],
-    ['alice@ == alice@ ?', 'Email matching', 'misroutes alerts'],
-    ['GET /all-staff', 'Directory dump', 'every bot sees everyone'],
-  ];
-  // Build-up: the camera creeps in and everything trembles until the drop.
-  const build = prog(t, 20, 21.9);
-  const tremble = build * build * 10;
-  alpha(w.alpha * (1 - prog(t, 21.6, 21.95)), () => {
-    ctx.save(); ctx.translate(w.x + Math.sin(t * 70) * tremble, Math.cos(t * 63) * tremble);
-    scaled(W / 2, H / 2, 1 + easeInOut(build) * 0.18, () => {
-      eyebrow('THE USUAL FIXES', t, S + 0.05, E);
-      items.forEach(([code, title, why], i) => {
-        const k = pop(t, S + i * 0.5, 0.6);
-        const cx = 400 + i * 560, y = 330, cw = 480, h = 340;
-        const strike = expoOut(prog(t, 18 + i * 0.5, 18.2 + i * 0.5));
-        if (k <= 0) return;
-        ctx.save(); ctx.translate(cx, y + h / 2); ctx.scale(clamp(k, 0, 1.25), clamp(k, 0, 1.25)); ctx.rotate(strike * (i - 1) * 0.06); ctx.translate(-cx, -(y + h / 2));
-        alpha(1 - strike * 0.55, () => {
-          card(cx - cw / 2, y, cw, h);
-          rrect(cx - cw / 2 + 36, y + 40, cw - 72, 74, 14, C.code, C.border);
-          text(code, cx, y + 88, { size: 30, weight: 600, color: C.accent, align: 'center', font: MONO });
-          text(title, cx, y + 196, { size: 44, weight: 800, align: 'center' });
-          text(why, cx, y + 254, { size: 29, weight: 500, color: C.muted, align: 'center' });
+  const S = 16;
+  kicker('02', 'Today’s workarounds', t, S + 0.2);
+  scene(t, [S, 20.2], () => {
+    const rows = [
+      ['users.yaml', 'A hand-kept mapping file', 'Stale'],
+      ['email == email', 'Matching on email addresses', 'Misroutes'],
+      ['GET /all-staff', 'Exporting the whole directory', 'Over-exposed'],
+    ];
+    const x = 360, w = 1200, y0 = 300, rh = 130;
+    rows.forEach(([code, label, verdict], i) => {
+      enter(t, S + 0.3 + i * 0.5, () => {
+        const y = y0 + i * (rh + 20);
+        const struck = rev(t, 18 + i * 0.5, 0.5);
+        panel(x, y, w, rh);
+        alpha(1 - 0.45 * struck, () => {
+          text(code, x + 44, y + 76, { size: 30, weight: 500, color: C.accent, font: MONO });
+          text(label, x + 420, y + 76, { size: 30, weight: 500, color: C.fg });
         });
-        if (strike > 0) {
-          ctx.save(); ctx.strokeStyle = C.red; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.shadowColor = C.red; ctx.shadowBlur = 24;
-          ctx.beginPath(); ctx.moveTo(cx - cw / 2 + 30, y + h - 30);
-          ctx.lineTo(lerp(cx - cw / 2 + 30, cx + cw / 2 - 30, strike), lerp(y + h - 30, y + 30, strike)); ctx.stroke(); ctx.restore();
-          const nk = pop(t, 18.1 + i * 0.5, 0.5);
-          if (nk > 0) scaled(cx, y + h + 60, nk, () => text('NOPE', cx, y + h + 75, { size: 40, weight: 900, color: C.red, align: 'center', spacing: 6, glow: C.red, glowSize: 20 }));
+        if (struck > 0) {
+          ctx.fillStyle = 'rgba(248,113,113,0.7)'; ctx.fillRect(x + 40, y + rh / 2, (w - 280) * struck, 2);
+          alpha(struck, () => tag(verdict, x + w - 44 - measure(verdict, 20, 600, MONO) - 24, y + rh / 2, { color: C.bad, stroke: 'rgba(248,113,113,0.4)', fill: 'rgba(248,113,113,0.08)' }));
         }
-        ctx.restore();
-      });
-    });
-    ctx.restore();
-  });
-  // "There's a better way" slams on the last beats of the build.
-  ['There’s', 'a better', 'way.'].forEach((wd, i) => {
-    const at = 20.5 + i * 0.5, k = pop(t, at, 0.4);
-    if (k <= 0 || t > 21.95) return;
-    alpha(1 - prog(t, 21.8, 21.95), () => {
-      ctx.save(); ctx.fillStyle = `rgba(3,7,18,${0.8 * clamp(k)})`; if (i === 0) ctx.fillRect(-60, 420, W + 120, 240); ctx.restore();
-      scaled(W / 2, 540, lerp(1.8, 1, clamp(k)), () => {
-        const full = ['There’s', 'a better', 'way.'].slice(0, i + 1).join(' ');
-        if (i === 2 || pop(t, at + 0.5, 0.4) <= 0) text(full, W / 2, 575, { size: 110, weight: 900, color: i === 2 ? C.accent : '#fff', align: 'center', spacing: -3, glow: C.accent, glowSize: 40 });
       });
     });
   });
-  caption('Teams improvise: mapping files, email matching, directory dumps.', t, S + 0.3, 17.95);
-  caption('They go stale, misroute alerts and keep messaging people who left.', t, 18.1, 20.4);
+  caption('They go stale, misroute alerts and keep messaging people who left.', t, S + 0.5, 20.1);
+  scene(t, [20.3, 22.0], () => {
+    const k = rev(t, 20.4, 1.0);
+    alpha(k, () => text('There’s a better way.', W / 2, 560 + (1 - k) * 18, { size: 84, weight: 700, align: 'center', spacing: -2 }));
+  }, { fadeIn: 0.3, fadeOut: 0.3 });
 }
 
-// ---- 22-32: DROP, meet OpenResolve ----------------------------------------------------------
+// ---- 22-32: reveal --------------------------------------------------------------------------
 const ACCOUNTS = [
-  { name: 'GitHub', id: 'databaseId 12345', color: C.github, x: 470, y: 380, lvl: 'A3' },
-  { name: 'Slack', id: 'U0ALICE', color: C.slack, x: 1450, y: 380, lvl: 'A3' },
-  { name: 'Google', id: 'sub 108422…', color: C.google, x: 470, y: 770, lvl: 'A2' },
-  { name: 'Microsoft', id: 'oid 7f3c9a…', color: C.microsoft, x: 1450, y: 770, lvl: 'A1' },
+  { name: 'GitHub', id: 'databaseId 12345', x: 430, y: 400, lvl: 'A3' },
+  { name: 'Slack', id: 'U0ALICE', x: 1490, y: 400, lvl: 'A3' },
+  { name: 'Google', id: 'sub 108422…', x: 430, y: 760, lvl: 'A2' },
+  { name: 'Microsoft', id: 'oid 7f3c9a…', x: 1490, y: 760, lvl: 'A1' },
 ];
-const LEVEL_COLOR = { A3: C.green, A2: C.accent, A1: C.amber };
-function personNode(cx, cy, r, k, grey = 0, pulse = 0) {
-  if (k <= 0) return;
-  const live = 1 - clamp(grey);
-  ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
-  for (let i = 0; i < 2; i++) {
-    const ph = (pulse + i * 0.5) % 1;
-    alpha((1 - ph) * live, () => { ctx.beginPath(); ctx.arc(0, 0, r + 14 + ph * 90, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(129,140,248,0.6)'; ctx.lineWidth = 3; ctx.stroke(); });
-  }
-  const paint = (g0, g1, glow, a) => alpha(a, () => {
-    ctx.save(); ctx.shadowColor = glow; ctx.shadowBlur = 80;
-    const g = ctx.createLinearGradient(-r, -r, r, r); g.addColorStop(0, g0); g.addColorStop(1, g1);
-    dot(0, 0, r, g); ctx.restore();
+const LEVEL = { A3: 'provider-asserted', A2: 'self-claimed via OAuth', A1: 'admin-linked' };
+function personCard(cx, cy, k, off = 0) {
+  const w = 440, h = 170, x = cx - w / 2, y = cy - h / 2;
+  panel(x, y, w, h, { stroke: off ? 'rgba(248,113,113,0.45)' : 'rgba(129,140,248,0.55)', lw: 1.5 });
+  alpha(1 - 0.5 * off, () => {
+    rrect(x + 32, y + 34, 56, 56, 12, off ? '#27272a' : C.accentSoft, off ? C.line : 'rgba(129,140,248,0.5)');
+    text('AC', x + 60, y + 64, { size: 22, weight: 700, color: off ? C.dim : C.accent, align: 'center', base: 'middle' });
+    text('Alice Chen', x + 108, y + 60, { size: 30, weight: 600 });
+    text('person_01HZX4…', x + 108, y + 92, { size: 20, color: C.dim, font: MONO });
+    ctx.fillStyle = C.border; ctx.fillRect(x + 32, y + 116, w - 64, 1);
+    text('source', x + 32, y + 148, { size: 20, color: C.dim });
+    text('Okta · SCIM 2.0', x + w - 32, y + 148, { size: 20, color: C.muted, align: 'right', font: MONO });
   });
-  paint('#334155', '#1e293b', 'rgba(0,0,0,0)', 1);
-  paint('#6366f1', '#a855f7', 'rgba(129,140,248,0.9)', live);
-  text('AC', 0, 3, { size: r * 0.62, weight: 900, color: live > 0.5 ? '#fff' : '#94a3b8', align: 'center', base: 'middle' });
-  ctx.restore();
+  if (off) alpha(off, () => tag('deprovisioned', cx, y - 26, { align: 'center', color: C.bad, stroke: 'rgba(248,113,113,0.4)', fill: 'rgba(248,113,113,0.08)' }));
 }
-function accountCard(a, k, lit) {
-  const w = 380, h = 124;
-  ctx.save(); ctx.translate(a.x, a.y); ctx.scale(k, k); ctx.rotate((1 - clamp(k)) * (a.x < 960 ? -0.3 : 0.3));
-  card(-w / 2, -h / 2, w, h, { r: 20, stroke: lit ? 'rgba(129,140,248,0.7)' : C.border, glow: lit ? 'rgba(129,140,248,0.35)' : null });
-  dot(-w / 2 + 40, -16, 11, a.color);
-  text(a.name, -w / 2 + 64, -6, { size: 34, weight: 800 });
-  text(a.id, -w / 2 + 30, 40, { size: 25, weight: 500, color: C.muted, font: MONO });
-  ctx.restore();
+function accountCard(a, w = 360, h = 112) {
+  const x = a.x - w / 2, y = a.y - h / 2;
+  panel(x, y, w, h);
+  text(a.name, x + 28, y + 46, { size: 28, weight: 600 });
+  text(a.id, x + 28, y + 84, { size: 21, color: C.muted, font: MONO });
 }
-function sceneGraph(t) {
-  const S = DROP, E = 32;
-  const w = whip(t, S - 0.01, E);
-  const cx = 960, cy = 575;
-  alpha(w.alpha, () => {
-    ctx.save(); ctx.translate(w.x, 0);
-    // title slams in on the drop
-    const tk = pop(t, S, 0.6);
-    scaled(W / 2, 160, lerp(2.2, 1, clamp(tk)) * (tk > 1 ? tk : 1), () => {
-      const tw = measure('Meet OpenResolve', 64, 900);
-      logo(W / 2 - tw / 2 - 30, 150, 66, 0, 0.9);
-      text('Meet ', W / 2 + 26 - tw / 2 + 12, 173, { size: 64, weight: 900 });
-      text('OpenResolve', W / 2 + 26 - tw / 2 + 12 + measure('Meet ', 64, 900), 173, { size: 64, weight: 900, color: C.accent, glow: C.accent, glowSize: 30 });
-    });
+function link(x0, y0, x1, y1, k, color, dash) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(lerp(x0, x1, k), lerp(y0, y1, k)); ctx.stroke(); ctx.restore();
+}
+function sceneReveal(t) {
+  const S = 22, cx = 960, cy = 580;
+  scene(t, SCENES.reveal, () => {
+    enter(t, S + 0.1, () => {
+      logo(W / 2 - measure('OpenResolve', 44, 700) / 2 - 36, 158, 44);
+      text('OpenResolve', W / 2 + 14, 174, { size: 44, weight: 700, align: 'center', spacing: -1 });
+    }, 14, 0.9);
     ACCOUNTS.forEach((a, i) => {
-      const l = expoOut(prog(t, 25 + i * 0.12, 25.4 + i * 0.12));
-      if (l <= 0) return;
-      const ang = Math.atan2(a.y - cy, a.x - cx);
-      const x0 = cx + Math.cos(ang) * 120, y0 = cy + Math.sin(ang) * 120;
-      const x1 = lerp(x0, a.x - Math.sign(a.x - cx) * 200, l), y1 = lerp(y0, a.y, l);
-      ctx.save(); ctx.strokeStyle = 'rgba(129,140,248,0.8)'; ctx.lineWidth = 5; ctx.shadowColor = C.accent; ctx.shadowBlur = 18;
-      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.restore();
-      if (t > 25.6) for (let j = 0; j < 2; j++) {
-        const ph = ((t - 25.6) * 1.0 + i * 0.27 + j * 0.5) % 1;
-        alpha(Math.sin(ph * Math.PI), () => { ctx.save(); ctx.shadowColor = C.pink; ctx.shadowBlur = 20; dot(lerp(x0, x1, ph), lerp(y0, y1, ph), 8, j ? C.pink : C.cyan); ctx.restore(); });
+      const k = inOut(prog(t, 25 + i * 0.15, 25.8 + i * 0.15));
+      const x0 = cx + Math.sign(a.x - cx) * 220, y0 = cy + Math.sign(a.y - cy) * 40;
+      const x1 = a.x - Math.sign(a.x - cx) * 180, y1 = a.y;
+      if (k > 0) {
+        link(x0, y0, x1, y1, k, 'rgba(129,140,248,0.55)');
+        if (t > 26) {
+          const ph = ((t - 26) * 0.5 + i * 0.25) % 1;
+          alpha(Math.sin(ph * Math.PI) * 0.9, () => dot(lerp(x0, x1, ph), lerp(y0, y1, ph), 3.5, C.accent));
+        }
       }
-      const b = pop(t, 26 + i * 0.5, 0.5);
-      if (b > 0) {
-        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, col = LEVEL_COLOR[a.lvl];
-        ctx.save(); ctx.translate(mx, my); ctx.scale(b * 1.1, b * 1.1); ctx.shadowColor = col; ctx.shadowBlur = 24;
-        rrect(-44, -26, 88, 52, 26, C.code, col, 3);
-        text(a.lvl, 0, 2, { size: 28, weight: 900, color: col, align: 'center', base: 'middle' });
-        ctx.restore();
-      }
+      enter(t, 26 + i * 0.5, () => {
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        tag(a.lvl, mx, my, { align: 'center', color: a.lvl === 'A3' ? C.fg : C.muted, fill: C.bg, stroke: a.lvl === 'A3' ? 'rgba(129,140,248,0.7)' : C.line });
+      }, 8, 0.5);
+      enter(t, 23 + i * 0.5, () => accountCard(a), 16);
     });
-    personNode(cx, cy, 92, pop(t, S + 0.5, 0.7), 0, t * 0.8);
-    const nk = pop(t, S + 1.0, 0.5);
-    alpha(clamp(nk * 2), () => {
-      text('Alice Chen', cx, cy + 165, { size: 38, weight: 800, align: 'center' });
-      text('from your IdP via SCIM', cx, cy + 207, { size: 25, weight: 500, color: C.muted, align: 'center' });
-    });
-    ACCOUNTS.forEach((a, i) => {
-      const k = pop(t, 23 + i * 0.5, 0.6);
-      if (k > 0) alpha(clamp(k * 2), () => accountCard(a, clamp(k, 0, 1.2), t > 25.4 + i * 0.12));
-    });
-    const lg = pop(t, 28, 0.5);
-    alpha(clamp(lg * 2), () => {
-      const y = 245, parts = [['A3', 'provider-asserted'], ['A2', 'self-claimed via OAuth'], ['A1', 'admin-linked']], gap = 44;
-      let total = 0;
-      parts.forEach(([l, d]) => { total += measure(l, 26, 900) + 10 + measure(d, 26, 500) + gap; });
+    enter(t, S + 0.6, () => personCard(cx, cy), 20, 0.9);
+    enter(t, 28.2, () => {
+      const parts = ['A3', 'A2', 'A1'];
+      let total = 0; const gap = 48;
+      parts.forEach((l) => { total += measure(l, 20, 600, MONO) + 24 + 12 + measure(LEVEL[l], 22, 400) + gap; });
       let x = W / 2 - (total - gap) / 2;
-      parts.forEach(([l, d]) => {
-        x += text(l, x, y, { size: 26, weight: 900, color: LEVEL_COLOR[l] }) + 10;
-        x += text(d, x, y, { size: 26, weight: 500, color: C.muted }) + gap;
+      parts.forEach((l) => {
+        x += tag(l, x, 262, { color: l === 'A3' ? C.fg : C.muted, stroke: l === 'A3' ? 'rgba(129,140,248,0.7)' : C.line }) + 12;
+        x += text(LEVEL[l], x, 270, { size: 22, color: C.muted }) + gap;
       });
-    });
-    ctx.restore();
+    }, 10);
   });
-  caption('Your IdP is the source of truth for who exists.', t, 23.0, 25.9);
-  caption('Accounts link on immutable IDs, each with an assurance level.', t, 26.0, E - 0.1);
+  caption('People come from your IdP, the source of truth for who exists.', t, 23.0, 25.9);
+  caption('Accounts link on immutable IDs, each with an assurance level.', t, 26.1, 31.9);
 }
 
 // ---- 32-40: one call ------------------------------------------------------------------------
 const CODE = [
-  [['from', '#c084fc'], [' openresolve ', C.fg], ['import', '#c084fc'], [' Client', C.fg]],
+  [['from', '#c4b5fd'], [' openresolve ', C.fg], ['import', '#c4b5fd'], [' Client', C.fg]],
   [],
-  [['client', C.fg], [' = ', C.muted], ['Client', '#7dd3fc'], ['(URL, token=TOKEN,', C.fg]],
-  [['                purpose=', C.fg], ['"ci-failure-notification"', '#86efac'], [')', C.fg]],
+  [['client', C.fg], [' = ', C.dim], ['Client', '#93c5fd'], ['(URL, token=TOKEN,', C.fg]],
+  [['                purpose=', C.fg], ['"ci-failure-notification"', '#a5d6a7'], [')', C.fg]],
   [],
-  [['person', C.fg], [' = ', C.muted], ['client', C.fg], ['.', C.muted], ['resolve', '#7dd3fc'], ['(', C.fg],
-    ['"github:12345"', '#86efac'], [', to=', C.fg], ['"slack"', '#86efac'], [')', C.fg]],
+  [['person', C.fg], [' = ', C.dim], ['client', C.fg], ['.', C.dim], ['resolve', '#93c5fd'], ['(', C.fg],
+    ['"github:12345"', '#a5d6a7'], [', to=', C.fg], ['"slack"', '#a5d6a7'], [')', C.fg]],
 ];
 function sceneCode(t) {
-  const S = 32, E = 40;
-  const w = whip(t, S, E);
-  alpha(w.alpha, () => {
-    ctx.save(); ctx.translate(w.x, 0);
-    eyebrow('ONE CALL', t, S + 0.05, E);
-    const x = 130, y = 230, cw = 1010, h = 560;
-    card(x, y, cw, h, { fill: C.code, r: 20, glow: `rgba(129,140,248,${0.2 + 0.2 * beatPulse(t)})`, stroke: 'rgba(129,140,248,0.4)' });
-    [C.red, C.amber, C.green].forEach((c, i) => dot(x + 36 + i * 30, y + 36, 9, c));
-    text('notify.py', x + cw / 2, y + 46, { size: 24, weight: 600, color: C.dim, align: 'center', font: MONO });
-    ctx.fillStyle = C.border; ctx.fillRect(x, y + 72, cw, 2);
-    // Indentation appears at once; visible characters type at 60 per second.
-    let budget = Math.floor(Math.max(0, t - S - 0.4) * 60);
-    let cursor = null;
-    CODE.forEach((line, li) => {
-      let lx = x + 44; const ly = y + 140 + li * 52;
-      const reached = budget > 0;
-      for (const [raw, col] of line) {
-        if (budget <= 0) break;
-        const lead = raw.length - raw.trimStart().length, s = raw.slice(0, lead + budget);
-        budget -= raw.length - lead;
-        lx += text(s, lx, ly, { size: 29, weight: 500, color: col, font: MONO });
-      }
-      if (reached || cursor === null) cursor = [lx, ly];
-      budget -= 1;
-    });
-    if (cursor && t < S + 3.5 && Math.floor(t * 4) % 2 === 0) { ctx.fillStyle = C.accent; ctx.fillRect(cursor[0] + 2, cursor[1] - 28, 14, 34); }
-    const r = pop(t, 35.5, 0.5);
-    alpha(clamp(r * 2), () => {
-      ctx.fillStyle = C.border; ctx.fillRect(x, y + 440, cw, 2);
-      scaled(x + 44, y + 495, clamp(r, 0, 1.15), () => {
-        text('→', x + 44, y + 505, { size: 30, weight: 700, color: C.green, font: MONO });
-        text('slack:T0ACME:U0ALICE', x + 94, y + 505, { size: 30, weight: 700, color: '#fff', font: MONO, glow: C.green, glowSize: 16 });
-        pill('A3', x + 590, y + 495, { size: 24, color: C.green, fill: 'rgba(52,211,153,0.12)', stroke: 'rgba(52,211,153,0.6)', h: 44, padX: 18 });
-        text('handle alice', x + 660, y + 505, { size: 26, weight: 500, color: C.dim, font: MONO });
+  const S = 32;
+  kicker('03', 'One call, from any code', t, S + 0.2);
+  scene(t, SCENES.code, () => {
+    enter(t, S + 0.2, () => {
+      const x = 160, y = 230, w = 980, h = 560;
+      panel(x, y, w, h, { fill: C.code }); titleBar(x, y, w, 'notify.py');
+      let budget = Math.floor(Math.max(0, t - S - 0.5) * 60);
+      let cursor = null;
+      CODE.forEach((line, li) => {
+        let lx = x + 44; const ly = y + 124 + li * 48;
+        text(String(li + 1), x + 22, ly, { size: 20, color: '#3f3f46', font: MONO, align: 'center' });
+        const reached = budget > 0;
+        for (const [raw, col] of line) {
+          if (budget <= 0) break;
+          const lead = raw.length - raw.trimStart().length, s = raw.slice(0, lead + budget);
+          budget -= raw.length - lead;
+          lx += text(s, lx, ly, { size: 27, weight: 400, color: col, font: MONO });
+        }
+        if (reached || cursor === null) cursor = [lx, ly];
+        budget -= 1;
       });
+      if (cursor && t < 35.4 && Math.floor(t * 2.5) % 2 === 0) { ctx.fillStyle = C.accent; ctx.fillRect(cursor[0] + 2, cursor[1] - 24, 2, 30); }
+      // output pane
+      ctx.fillStyle = C.border; ctx.fillRect(x, y + 420, w, 1);
+      text('OUTPUT', x + 44, y + 458, { size: 18, weight: 600, color: C.dim, spacing: 2 });
+      enter(t, 35.5, () => {
+        text('Resolution(ref="slack:T0ACME:U0ALICE", handle="alice",', x + 44, y + 496, { size: 22, color: C.fg, font: MONO });
+        text('           assurance=A3, fresh_until=…)', x + 44, y + 528, { size: 22, color: C.muted, font: MONO });
+      }, 6, 0.5);
     });
-    // Slack DM whips in
-    const d = expoOut(prog(t, 36, 36.35));
-    alpha(d, () => {
-      ctx.save(); ctx.translate(500 * (1 - d), 0); ctx.rotate((1 - d) * 0.08);
-      const sx = 1200, sy = 300, sw = 600, sh = 360;
-      card(sx, sy, sw, sh, { glow: t > 37 ? 'rgba(52,211,153,0.4)' : null, stroke: t > 37 ? 'rgba(52,211,153,0.6)' : C.border });
-      dot(sx + 44, sy + 50, 10, C.slack);
-      text('Slack  ·  DM to @alice', sx + 68, sy + 60, { size: 27, weight: 700 });
-      rrect(sx + 36, sy + 100, 64, 64, 14, C.accent2);
-      text('CI', sx + 68, sy + 134, { size: 26, weight: 800, color: '#fff', align: 'center', base: 'middle' });
-      text('CI Bot', sx + 120, sy + 124, { size: 27, weight: 700 });
-      text('APP', sx + 220, sy + 124, { size: 18, weight: 700, color: C.dim });
-      text('Build #4821 failed on main', sx + 120, sy + 166, { size: 26, weight: 500 });
-      text('after your commit a1b2c3f.', sx + 120, sy + 202, { size: 26, weight: 500 });
-      rrect(sx + 120, sy + 232, 170, 54, 12, null, C.border);
-      text('View logs', sx + 205, sy + 260, { size: 23, weight: 600, align: 'center', base: 'middle' });
-      const dk = pop(t, 37, 0.5);
-      if (dk > 0) scaled(sx + sw - 110, sy + 318, dk, () => pill('✓ delivered', sx + sw - 110, sy + 318, { size: 24, color: C.green, fill: 'rgba(52,211,153,0.14)', stroke: 'rgba(52,211,153,0.6)', h: 46, padX: 18 }));
-      ctx.restore();
-    });
-    ctx.restore();
+    enter(t, 36.0, () => {
+      const x = 1220, y = 300, w = 540, h = 330;
+      panel(x, y, w, h); titleBar(x, y, w, 'Slack · @alice');
+      rrect(x + 32, y + 84, 52, 52, 10, C.accentSoft, 'rgba(129,140,248,0.5)');
+      text('CI', x + 58, y + 111, { size: 20, weight: 700, color: C.accent, align: 'center', base: 'middle' });
+      text('CI Bot', x + 102, y + 104, { size: 24, weight: 600 });
+      tag('APP', x + 102 + measure('CI Bot', 24, 600) + 12, y + 96, { size: 14, padX: 8, h: 24 });
+      text('Build #4821 failed on main after', x + 102, y + 146, { size: 23, color: '#d4d4d8' });
+      text('your commit a1b2c3f.', x + 102, y + 180, { size: 23, color: '#d4d4d8' });
+      rrect(x + 102, y + 206, 150, 44, 8, null, C.line);
+      text('View logs', x + 177, y + 229, { size: 20, weight: 500, align: 'center', base: 'middle' });
+      enter(t, 37.0, () => text('✓ Delivered to the right person', x + 32, y + h - 28, { size: 20, weight: 500, color: C.ok }), 6, 0.5);
+    }, 0);
   });
-  caption('One call from any code: REST API or Python SDK.', t, S + 0.4, 35.9);
-  caption('The right person gets the message.', t, 36.1, E - 0.1);
+  caption('One call through the REST API or the Python SDK.', t, S + 0.5, 35.9);
+  caption('The message reaches the right person.', t, 36.1, 39.9);
 }
 
 // ---- 40-46: trust + offboarding -------------------------------------------------------------
 function sceneTrust(t) {
-  const S = 40, E = 46;
-  const w = whip(t, S, E - 0.02);
-  const chips = [['Purpose-scoped', C.accent], ['Quota-limited', C.cyan], ['Every lookup audited', C.pink], ['No enumeration', C.amber]];
-  alpha(w.alpha * (1 - prog(t, 45.75, 45.98)), () => {
-    ctx.save(); ctx.translate(w.x, 0);
-    eyebrow('BUILT TO BE TRUSTED', t, S + 0.05, E);
-    const widths = chips.map(([c]) => measure(c, 30, 600) + 52);
-    const total = widths.reduce((a, b) => a + b, 0) + 28 * (chips.length - 1);
+  const S = 40, cx = 960, cy = 610;
+  kicker('04', 'Built for a sensitive graph', t, S + 0.2);
+  scene(t, SCENES.trust, () => {
+    const chips = ['Purpose-scoped', 'Quota-limited', 'Every lookup audited', 'No enumeration'];
+    const widths = chips.map((c) => measure(c, 24, 500, SANS) + 52);
+    const total = widths.reduce((a, b) => a + b, 0) + 20 * (chips.length - 1);
     let x = W / 2 - total / 2;
-    chips.forEach(([c, col], i) => {
-      const k = pop(t, S + i * 0.5, 0.5);
-      const cxp = x + widths[i] / 2; x += widths[i] + 28;
-      if (k <= 0) return;
-      ctx.save(); ctx.translate(cxp, 260); ctx.scale(k, k);
-      pill(c, 0, 0, { size: 30, color: '#fff', stroke: col, fill: 'rgba(3,7,18,0.6)', glow: col }); ctx.restore();
+    chips.forEach((c, i) => {
+      const cxp = x; x += widths[i] + 20;
+      enter(t, S + 0.2 + i * 0.35, () => {
+        rrect(cxp, 236, widths[i], 52, 26, 'rgba(255,255,255,0.03)', C.border);
+        dot(cxp + 24, 262, 4, C.accent);
+        text(c, cxp + 38, 271, { size: 24, weight: 500, color: '#e4e4e7' });
+      }, 10, 0.5);
     });
-    const cx = 960, cy = 590, R = 240;
-    const g = pop(t, 42, 0.5);
-    const cut = expoOut(prog(t, 43.5, 44.0));
-    alpha(clamp(g * 2), () => {
-      const pts = [[-1, -0.5], [1, -0.5], [-1, 0.5], [1, 0.5]];
+    const cut = inOut(prog(t, 43.4, 44.2));
+    enter(t, 42.0, () => {
+      const pts = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
       ACCOUNTS.forEach((a, i) => {
-        const px = cx + pts[i][0] * R * 1.5, py = cy + pts[i][1] * R;
-        const ang = Math.atan2(py - cy, px - cx);
-        const x0 = cx + Math.cos(ang) * 90, y0 = cy + Math.sin(ang) * 90;
-        ctx.save(); ctx.strokeStyle = cut > 0 ? C.red : 'rgba(129,140,248,0.7)'; ctx.lineWidth = 5;
-        if (cut > 0) { ctx.setLineDash([12, 10]); ctx.shadowColor = C.red; ctx.shadowBlur = 16; }
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(lerp(x0, px, 1 - cut), lerp(y0, py, 1 - cut)); ctx.stroke(); ctx.restore();
-        alpha(1 - cut * 0.65, () => {
-          ctx.save(); ctx.translate(px, py); ctx.scale(clamp(g, 0, 1.2), clamp(g, 0, 1.2));
-          const cw = 250, h = 84;
-          card(-cw / 2, -h / 2, cw, h, { r: 18, stroke: cut > 0.5 ? 'rgba(248,113,113,0.6)' : C.border });
-          dot(-cw / 2 + 32, 0, 10, a.color);
-          text(a.name, -cw / 2 + 54, 11, { size: 30, weight: 700 });
-          ctx.restore();
+        const px = cx + pts[i][0] * 560, py = cy + pts[i][1] * 150;
+        const x0 = cx + pts[i][0] * 220, y0 = cy + pts[i][1] * 40;
+        const x1 = px - pts[i][0] * 150;
+        link(x0, y0, x1, py, 1, cut > 0 ? `rgba(248,113,113,${0.6 * (1 - cut) + 0.15})` : 'rgba(129,140,248,0.55)', cut > 0 ? [6, 8] : null);
+        alpha(1 - 0.55 * cut, () => {
+          const w = 280, h = 76;
+          panel(px - w / 2, py - h / 2, w, h, { stroke: cut > 0.5 ? 'rgba(248,113,113,0.35)' : undefined });
+          text(a.name, px - w / 2 + 24, py + 9, { size: 26, weight: 600 });
+          alpha(cut, () => text('revoked', px + w / 2 - 24, py + 8, { size: 19, color: C.bad, align: 'right', font: MONO }));
         });
-        const xk = pop(t, 43.5 + i * 0.125, 0.4);
-        if (xk > 0) { ctx.save(); ctx.translate(px + 125, py - 42); ctx.scale(xk, xk); ctx.shadowColor = C.red; ctx.shadowBlur = 20; dot(0, 0, 24, C.red); ctx.restore(); text('✕', px + 125, py - 40, { size: 26 * clamp(xk, 0, 1.2), weight: 900, color: '#fff', align: 'center', base: 'middle' }); }
       });
-      personNode(cx, cy, 70, clamp(g, 0, 1.2), cut, t * 0.8);
-      const dk = pop(t, 43, 0.5);
-      if (dk > 0) scaled(cx, cy - 140, dk, () => pill('IdP: Alice deprovisioned', cx, cy - 140, { size: 26, color: C.red, fill: 'rgba(248,113,113,0.12)', stroke: 'rgba(248,113,113,0.6)', glow: C.red }));
-      const ek = pop(t, 44.5, 0.5);
-      if (ek > 0) scaled(cx, cy + 255, ek, () => pill('event: person.deprovisioned  ·  4 links revoked', cx, cy + 255, { size: 26, font: MONO, color: C.fg, fill: 'rgba(3,7,18,0.9)', stroke: C.border }));
-    });
-    ctx.restore();
+      personCard(cx, cy, 1, cut);
+    }, 14);
+    enter(t, 44.5, () => {
+      const s = '{"type": "person.deprovisioned", "links_revoked": 4}';
+      const w = measure(s, 22, 400, MONO) + 60;
+      rrect(W / 2 - w / 2, 832, w, 50, 8, C.code, C.border);
+      text(s, W / 2, 864, { size: 22, color: C.muted, font: MONO, align: 'center' });
+    }, 8, 0.5);
   });
-  caption('Every lookup is scoped, rate-limited and audited.', t, S + 0.3, 42.9);
-  caption('Offboard someone once, and every link is revoked.', t, 43.1, E - 0.15);
+  caption('Every lookup is scoped, rate-limited and audited.', t, S + 0.5, 43.2);
+  caption('Offboard someone in your IdP once, and every link is revoked.', t, 43.4, 45.9);
 }
 
 // ---- 46-52: outro ---------------------------------------------------------------------------
 function sceneOutro(t) {
   const S = 46;
-  const fade = 1 - easeInOut(prog(t, DURATION - 1.0, DURATION));
-  alpha(fade, () => {
-    const k = pop(t, S, 0.7);
-    ctx.save(); ctx.translate(W / 2, 330); ctx.scale(lerp(3, 1, clamp(k)) * (k > 1 ? k : 1), lerp(3, 1, clamp(k)) * (k > 1 ? k : 1)); ctx.rotate((1 - clamp(k)) * 0.8);
-    logo(0, 0, 170, 0, 0.7 + 0.3 * beatPulse(t)); ctx.restore();
-    const word = 'OpenResolve';
-    let x = W / 2 - measure(word, 120, 900, SANS, -3) / 2;
-    [...word].forEach((ch, i) => {
-      const lk = pop(t, S + 0.4 + i * 0.04, 0.5), cw = measure(ch, 120, 900, SANS, -3);
-      if (lk > 0) alpha(clamp(lk * 2), () => text(ch, x, 545 - (1 - clamp(lk)) * 100, { size: 120, weight: 900, spacing: -3, color: '#fff' }));
-      x += cw;
-    });
-    const tk = pop(t, S + 1.0, 0.5);
-    alpha(clamp(tk * 2), () => scaled(W / 2, 615, clamp(tk, 0, 1.15), () =>
-      text('Identity resolution API and SDK  ·  Open source  ·  Self-hosted', W / 2, 628, { size: 36, weight: 600, color: C.muted, align: 'center' })));
-    const l1 = pop(t, S + 1.5, 0.5), l2 = pop(t, S + 2.0, 0.5);
-    if (l1 > 0) scaled(W / 2, 745, l1, () => pill('github.com/PawanPatil19/openresolve', W / 2, 745, { size: 32, font: MONO, color: C.fg, fill: 'rgba(229,231,235,0.07)', stroke: C.border }));
-    if (l2 > 0) scaled(W / 2, 845, l2, () => pill('openresolve.vercel.app', W / 2, 845, { size: 32, font: MONO, glow: C.accent }));
-  });
+  scene(t, SCENES.outro, () => {
+    const k = rev(t, S + 0.1, 1.0);
+    alpha(k, () => { ctx.save(); ctx.translate(W / 2, 340); const s = lerp(0.94, 1, k); ctx.scale(s, s); logo(0, 0, 120); ctx.restore(); });
+    enter(t, S + 0.4, () => text('OpenResolve', W / 2, 520, { size: 100, weight: 700, align: 'center', spacing: -3 }), 14, 1.0);
+    enter(t, S + 0.9, () => text('Identity resolution API and SDK. Open source and self-hosted.', W / 2, 596, { size: 32, weight: 400, color: C.muted, align: 'center' }), 12);
+    enter(t, S + 1.5, () => {
+      const a = 'github.com/PawanPatil19/openresolve', b = 'openresolve.vercel.app';
+      const wa = measure(a, 26, 500, MONO) + 48, wb = measure(b, 26, 500, MONO) + 48, gap = 24;
+      const x = W / 2 - (wa + gap + wb) / 2;
+      rrect(x, 680, wa, 60, 10, 'rgba(255,255,255,0.03)', C.border);
+      text(a, x + wa / 2, 711, { size: 26, color: C.fg, font: MONO, align: 'center', base: 'middle' });
+      rrect(x + wa + gap, 680, wb, 60, 10, C.accentSoft, 'rgba(129,140,248,0.5)');
+      text(b, x + wa + gap + wb / 2, 711, { size: 26, color: C.fg, font: MONO, align: 'center', base: 'middle' });
+    }, 12);
+  }, { fadeOut: 1.2 });
 }
 
 // ---- frame ----------------------------------------------------------------------------------
 function render(t) {
-  const cam = cameraShake(t);
-  ctx.save();
-  ctx.translate(W / 2 + cam.dx, H / 2 + cam.dy); ctx.scale(cam.zoom, cam.zoom); ctx.translate(-W / 2, -H / 2);
   background(t);
-  if (t < 4.0) sceneHook(t);
-  if (t >= 3.99 && t < 8.3) sceneLogo(t);
-  if (t > 7.9 && t < 16.3) sceneProblem(t);
-  if (t > 15.9 && t < 22.0) sceneFixes(t);
-  if (t >= 21.99 && t < 32.3) sceneGraph(t);
-  if (t > 31.9 && t < 40.3) sceneCode(t);
-  if (t > 39.9 && t < 46.0) sceneTrust(t);
-  if (t >= 45.99) sceneOutro(t);
-  for (const at of [8, 16, 32, 40]) streaks(t, at);
-  particles(t);
-  ctx.restore();
-  vignette();
-  flashes(t);
+  if (t < 4.1) sceneHook(t);
+  if (t >= 3.9 && t < 8.1) sceneLogo(t);
+  if (t >= 7.9 && t < 16.1) sceneProblem(t);
+  if (t >= 15.9 && t < 22.1) sceneFixes(t);
+  if (t >= 21.9 && t < 32.1) sceneReveal(t);
+  if (t >= 31.9 && t < 40.1) sceneCode(t);
+  if (t >= 39.9 && t < 46.1) sceneTrust(t);
+  if (t >= 45.9) sceneOutro(t);
 }
 window.DURATION = DURATION;
 window.render = render;

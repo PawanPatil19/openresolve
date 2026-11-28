@@ -64,13 +64,13 @@ if person:
         <details class="transcript">
           <summary>Read the video transcript</summary>
           <ol>
-            <li><strong>Hook.</strong> Who is this person in that tool? Ask OpenResolve.</li>
-            <li><strong>The problem.</strong> A CI build fails on main and the bot has to DM the author on Slack. But their GitHub email (alice.codes@gmail.com) doesn't match their Slack email (alice@acme.com).</li>
-            <li><strong>The usual fixes.</strong> Teams improvise with a mapping file, email matching or a directory dump. They go stale, misroute alerts and keep messaging people who left. There's a better way.</li>
-            <li><strong>Meet OpenResolve.</strong> Your IdP is the source of truth for who exists. Alice's GitHub, Slack, Google and Microsoft accounts link to her on immutable IDs, each with an assurance level: A3 provider-asserted, A2 self-claimed via OAuth, A1 admin-linked.</li>
-            <li><strong>One call.</strong> From any code, through the REST API or the Python SDK: <code>client.resolve("github:12345", to="slack")</code> returns <code>slack:T0ACME:U0ALICE</code> at A3, and the CI bot's DM reaches Alice.</li>
-            <li><strong>Built to be trusted.</strong> Every lookup is purpose-scoped, quota-limited and audited, with no enumeration. Offboard Alice once in the IdP and all four links are revoked, with a <code>person.deprovisioned</code> event.</li>
-            <li><strong>Get it.</strong> Identity resolution API and SDK, open source and self-hosted: github.com/PawanPatil19/openresolve and openresolve.vercel.app.</li>
+            <li><strong>Who is this person in that tool?</strong> OpenResolve: identity resolution for every tool your company runs.</li>
+            <li><strong>The problem.</strong> A CI run fails and the bot has to message the author on Slack. Slack has no member with their GitHub email (alice.codes@gmail.com); it knows alice@acme.com.</li>
+            <li><strong>Today's workarounds.</strong> A hand-kept mapping file, matching on email addresses, or exporting the whole directory. They go stale, misroute alerts and keep messaging people who left. There's a better way.</li>
+            <li><strong>OpenResolve.</strong> People come from your IdP (Okta over SCIM 2.0), the source of truth for who exists. Alice's GitHub, Slack, Google and Microsoft accounts link to her on immutable IDs, each with an assurance level: A3 provider-asserted, A2 self-claimed via OAuth, A1 admin-linked.</li>
+            <li><strong>One call, from any code.</strong> Through the REST API or the Python SDK, <code>client.resolve("github:12345", to="slack")</code> returns <code>slack:T0ACME:U0ALICE</code> at A3, and the CI bot's message reaches the right person.</li>
+            <li><strong>Built for a sensitive graph.</strong> Every lookup is purpose-scoped, quota-limited and audited, with no enumeration. Offboard Alice in the IdP once and all four links are revoked, with a <code>person.deprovisioned</code> event.</li>
+            <li><strong>OpenResolve.</strong> Identity resolution API and SDK, open source and self-hosted: github.com/PawanPatil19/openresolve and openresolve.vercel.app.</li>
           </ol>
         </details>
       </div>
