@@ -10,6 +10,7 @@ services:
   app:
     build: .
     environment:
+      OPENRESOLVE_DEV_MODE: "1"   # demo stack: dev secrets and the demo registry
       OPENRESOLVE_DATABASE_URL: postgresql+psycopg://openresolve:openresolve@db:5432/openresolve
     ports: ["8000:8000"]
     depends_on: [db]

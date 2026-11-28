@@ -1,5 +1,13 @@
-# Registered resolve clients. Policy in Git, reviewed via PR.
-# MVP auth: static dev bearer tokens (dev_token). Production: workload OIDC (GitHub Actions / GKE).
+# DEMO client registry, bundled with the package. Its dev_tokens are public and work only with
+# OPENRESOLVE_DEV_MODE=1. For a real deployment, copy this file, keep it in Git (reviewed via PR), point
+# OPENRESOLVE_CLIENTS_FILE at it, and give each client a hashed token instead of dev_token:
+#
+#   python -m openresolve.tokens        # prints a new token and its token_sha256
+#
+#   - id: ci-notifier
+#     token_sha256: 3b5d...               # or a list of two hashes while you rotate
+#
+# Production target: workload OIDC (GitHub Actions / GKE) instead of static tokens.
 clients:
   - id: ci-notifier
     dev_token: dev-ci-notifier-token

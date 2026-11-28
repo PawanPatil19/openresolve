@@ -209,7 +209,7 @@ client.sync_revocations()</pre>
 <pre class="banner-code">git clone https://github.com/PawanPatil19/openresolve && cd openresolve
 pip install -e ".[server,dev]"
 python -m openresolve.seed
-uvicorn openresolve.main:app --port 8000</pre>
+OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app --port 8000</pre>
           <div class="cta">
             <a class="btn primary" href="/docs#quickstart">Read the quickstart</a>
             <a class="btn" href="https://github.com/PawanPatil19/openresolve">Star on GitHub</a>

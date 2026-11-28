@@ -32,8 +32,8 @@ def create_app(*, init: bool = True) -> FastAPI:
     check_production_secrets(settings)
     # Load the client registry now, so a missing or invalid clients file stops startup
     # instead of turning every /v1 call into a 500 while /healthz still says ok.
-    from openresolve.services.policy import get_registry
-    get_registry()
+    from openresolve.services.policy import check_registry_for_production, get_registry
+    check_registry_for_production(get_registry())
     if init:
         init_db()
     app = FastAPI(

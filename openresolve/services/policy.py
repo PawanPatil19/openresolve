@@ -6,7 +6,9 @@ so OPA or Cedar can replace it later without touching callers.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -25,8 +27,17 @@ class Client:
     allow: frozenset[tuple[str, str]]  # (from_provider, to_provider)
     min_assurance: str = "A2"
     per_minute: int = 60
-    dev_token: str | None = None
+    dev_token: str | None = None  # plain-text token, accepted only in dev mode
     events: bool = False  # may read the revocation feed `GET /v1/events`
+    # SHA-256 hex digests of the client's tokens. More than one lets you rotate without downtime:
+    # add the new hash, roll the callers, then remove the old one.
+    token_hashes: frozenset[str] = frozenset()
+
+
+def hash_token(token: str) -> str:
+    """The value to put in `token_sha256` for a token (tokens are long random strings, so a plain
+    SHA-256 is enough: there is nothing to brute-force, unlike a password)."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class Authenticator(Protocol):
@@ -35,33 +46,58 @@ class Authenticator(Protocol):
     Production: verify a workload OIDC token (GitHub Actions OIDC, GKE workload identity):
     check signature against the issuer JWKS, `iss`, `aud`, `exp`, then map claims such as
     `sub` / `repository` (e.g. `repo:acme/api:ref:refs/heads/main`) to a client id.
-    The MVP uses `DevTokenAuthenticator`, a static per-client `dev_token`.
+    Today `StaticTokenAuthenticator` checks hashed static tokens (`token_sha256`).
     """
 
     def client_id_for(self, token: str) -> str | None: ...
 
 
-class DevTokenAuthenticator:
-    """MVP authenticator: constant-time comparison against each client's `dev_token`."""
+class StaticTokenAuthenticator:
+    """Bearer tokens checked against each client's `token_sha256` hashes, plus plain `dev_token`s in dev mode.
 
-    def __init__(self, clients: dict[str, Client]):
-        self._tokens = [(c.dev_token.encode(), c.id) for c in clients.values() if c.dev_token]
+    The clients file holds only hashes, so it can live in Git. Comparison is constant-time over every
+    candidate, with no early exit, so timing does not depend on which client matched.
+    """
+
+    def __init__(self, clients: dict[str, Client], *, allow_dev_tokens: bool | None = None):
+        if allow_dev_tokens is None:
+            allow_dev_tokens = settings.dev_mode
+        self._hashes = [(h.encode(), c.id) for c in clients.values() for h in sorted(c.token_hashes)]
+        self._dev = ([(c.dev_token.encode(), c.id) for c in clients.values() if c.dev_token]
+                     if allow_dev_tokens else [])
 
     def client_id_for(self, token: str) -> str | None:
+        presented_hash = hash_token(token).encode()
         presented = token.encode()
         found: str | None = None
-        for expected, cid in self._tokens:  # no early exit: timing independent of position
+        for expected, cid in self._hashes:
+            if hmac.compare_digest(presented_hash, expected):
+                found = cid
+        for expected, cid in self._dev:
             if hmac.compare_digest(presented, expected):
                 found = cid
         return found
+
+
+
+def _reject_shared_credentials(clients: list[Client]) -> None:
+    """A token (or its hash) registered under two clients would log in as whichever was checked last."""
+    owner: dict[str, str] = {}
+    for c in clients:
+        creds = [f"sha256:{h}" for h in c.token_hashes] + ([f"dev:{c.dev_token}"] if c.dev_token else [])
+        for cred in creds:
+            other = owner.setdefault(cred, c.id)
+            if other != c.id:
+                raise ValueError(f"clients {other!r} and {c.id!r} share a token; each client needs its own")
 
 
 class ClientRegistry:
     """Registered clients plus the authenticator and the in-process policy."""
 
     def __init__(self, clients: list[Client], authenticator: Authenticator | None = None):
+        _reject_shared_credentials(clients)
         self.clients: dict[str, Client] = {c.id: c for c in clients}
-        self.authenticator: Authenticator = authenticator or DevTokenAuthenticator(self.clients)
+        self.authenticator: Authenticator = authenticator or StaticTokenAuthenticator(self.clients)
 
     def get(self, client_id: str) -> Client | None:
         return self.clients.get(client_id)
@@ -98,9 +134,43 @@ def _parse_client(raw: dict) -> Client:
         allow=frozenset((str(p["from"]), str(p["to"])) for p in raw.get("allow") or []),
         min_assurance=min_a,
         per_minute=int((raw.get("quota") or {}).get("per_minute", 60)),
-        dev_token=raw.get("dev_token"),
+        dev_token=_parse_dev_token(raw.get("dev_token"), raw.get("id")),
         events=_parse_bool(raw.get("events", False), raw.get("id"), "events"),
+        token_hashes=_parse_hashes(raw.get("token_sha256"), raw.get("id")),
     )
+
+
+def _parse_dev_token(value: object, client_id: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"client {client_id!r}: dev_token must be a non-empty string")
+    return value
+
+
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _parse_hashes(value: object, client_id: object) -> frozenset[str]:
+    if value is None:
+        return frozenset()
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list) or not items or not all(isinstance(h, str) and _SHA256_HEX.match(h) for h in items):
+        raise ValueError(f"client {client_id!r}: token_sha256 must be a lowercase SHA-256 hex digest or a list of them "
+                         "(generate one with: python -m openresolve.tokens)")
+    return frozenset(items)
+
+
+def check_registry_for_production(registry: ClientRegistry) -> None:
+    """Outside dev mode, refuse plain-text `dev_token`s: the clients file is meant to live in Git."""
+    if settings.dev_mode:
+        return
+    plain = sorted(c.id for c in registry.clients.values() if c.dev_token)
+    if plain:
+        raise RuntimeError(
+            "Refusing to start: these clients use a plain-text dev_token, which is accepted only with "
+            "OPENRESOLVE_DEV_MODE=1: " + ", ".join(plain) + ". Replace it with token_sha256 "
+            "(generate one with: python -m openresolve.tokens).")
 
 
 def load_registry(path: Path | str | None = None) -> ClientRegistry:

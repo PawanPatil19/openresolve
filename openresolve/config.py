@@ -27,8 +27,10 @@ class Settings:
     idp_issuer: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_IDP_ISSUER", "https://idp.example.com"))
     scim_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SCIM_TOKEN", "dev-scim-token"))
     admin_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_TOKEN", "dev-admin-token"))
-    # Dev mode mounts the stubbed self-service OAuth flow (no SSO in front of it). Never enable in production.
-    dev_mode: bool = field(default_factory=lambda: os.getenv("OPENRESOLVE_DEV_MODE", "1") == "1")
+    # Dev mode allows the public dev secrets, the demo client registry and plain `dev_token`s, and mounts the
+    # dev login and stub link pages. Off unless OPENRESOLVE_DEV_MODE=1, so a server started with no settings
+    # refuses to run with public secrets instead of quietly serving them.
+    dev_mode: bool = field(default_factory=lambda: os.getenv("OPENRESOLVE_DEV_MODE", "0") == "1")
     resolve_ttl_seconds: int = 900  # consumers may cache <= 15 min
     # GET /v1/events only serves outbox rows at least this old. On Postgres a sequence id is allocated at
     # INSERT, so a row can become visible after a row with a larger id; a cursor `id > after` would skip it.
@@ -112,7 +114,10 @@ DEV_DEFAULTS = {
 
 
 def check_production_secrets(s: "Settings") -> None:
-    """Refuse to start outside dev mode while any secret still has its public dev default."""
+    """Refuse to start outside dev mode while any secret still has its public dev default.
+
+    Dev mode is off by default, so this runs unless OPENRESOLVE_DEV_MODE=1 is set explicitly.
+    """
     if s.dev_mode:
         return
     current = {"OPENRESOLVE_HMAC_KEY": s.hmac_key.decode(), "OPENRESOLVE_FERNET_KEY": s.fernet_key,
@@ -121,7 +126,9 @@ def check_production_secrets(s: "Settings") -> None:
     if Path(s.clients_file).resolve() == DEMO_CLIENTS_FILE.resolve():
         bad.append("OPENRESOLVE_CLIENTS_FILE (the bundled demo registry, whose tokens are public)")
     if bad:
-        raise RuntimeError("OPENRESOLVE_DEV_MODE=0 but these still use public dev defaults: " + ", ".join(bad))
+        raise RuntimeError(
+            "Refusing to start: these settings still use public dev defaults: " + ", ".join(bad) + ". "
+            "Set real values (see the Deployment docs), or set OPENRESOLVE_DEV_MODE=1 for a local demo.")
 
 
 settings = Settings()
