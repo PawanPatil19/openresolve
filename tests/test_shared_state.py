@@ -2,6 +2,7 @@
 and two app instances (separate engines) sharing one database."""
 import re
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from openresolve.auth import oidc
 from openresolve.config import settings
 from openresolve.db import get_db, init_db, make_engine
-from openresolve.models import FlowState, Identity, QuotaWindow, WebSession
+from openresolve.models import Identity, QuotaWindow, UsedFlow, WebSession
 from openresolve.services import lifecycle, quotas, shared_state
 from openresolve.ui.routes import flow_cookie_name
 from tests.fakes_oidc import FakeIdP, mock_client
@@ -47,20 +48,49 @@ def csrf_me(client) -> str:
 
 # --------------------------------------------------------------------------- flow values
 def test_flow_value_is_single_use(db):
-    shared_state.issue_flow(db, "login", "abc", 600)
-    assert shared_state.consume_flow(db, "login", "abc") is True
-    assert shared_state.consume_flow(db, "login", "abc") is False
-    assert shared_state.consume_flow(db, "login", "never-issued") is False
-    shared_state.issue_flow(db, "link", "xyz", 600)
-    assert shared_state.consume_flow(db, "login", "xyz") is False  # kinds do not mix
-    assert shared_state.consume_flow(db, "link", "xyz") is True
-    # Only a hash of the value is stored.
-    assert db.scalar(select(func.count()).select_from(FlowState).where(FlowState.key_hash == "abc")) == 0
+    exp = time.time() + 600
+    assert shared_state.consume_flow(db, "login", "abc", exp) is True
+    assert shared_state.consume_flow(db, "login", "abc", exp) is False  # duplicate key = replay
+    assert shared_state.consume_flow(db, "login", "", exp) is False
+    assert shared_state.consume_flow(db, "link", "abc", exp) is True  # kinds do not mix
+    # Only a hash of the value is stored, and it is kept past the value's own expiry.
+    assert db.scalar(select(func.count()).select_from(UsedFlow).where(UsedFlow.key_hash == "abc")) == 0
+    row = db.scalars(select(UsedFlow).where(UsedFlow.kind == "login")).one()
+    keep = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
+    assert keep.timestamp() >= exp + shared_state.FLOW_KEEP_EXTRA_SECONDS - 1
 
 
-def test_expired_flow_value_is_refused(db):
-    shared_state.issue_flow(db, "login", "old", -1)
-    assert shared_state.consume_flow(db, "login", "old") is False
+def test_login_pages_write_nothing_for_anonymous_hits(client, db, monkeypatch):
+    """Starting a sign-in (person or admin) must not write: only the callback's consume does."""
+    from tests.fakes_oidc import FakeIdP, mock_client
+    idp = FakeIdP("https://idp.test", client_id="dir-client")
+    http = mock_client(idp)
+    client.app.dependency_overrides[oidc.http_client] = lambda: http
+    for name, value in {"oidc_issuer": "https://idp.test", "oidc_client_id": "dir-client",
+                        "admin_group": "admins"}.items():
+        monkeypatch.setattr(settings, name, value)
+    tables = (UsedFlow, WebSession)
+    for _ in range(5):
+        assert client.get("/me/login", follow_redirects=False).status_code == 303
+        assert client.get("/admin/login?sso=1", follow_redirects=False).status_code == 303
+    assert all(db.scalar(select(func.count()).select_from(t)) == 0 for t in tables)
+    # The callback is the one write, and a replay of it fails.
+    r = client.get("/me/login", follow_redirects=False)
+    q = idp.approve(r.headers["location"], code="c1", sub="nobody")
+    assert client.get("/me/callback", params={"code": "c1", "state": q["state"]}).status_code == 403
+    assert db.scalar(select(func.count()).select_from(UsedFlow)) == 1
+    client.app.dependency_overrides.clear()
+
+
+def test_prune_counts_as_done_only_after_commit(db, monkeypatch):
+    monkeypatch.setattr(shared_state, "_last_prune", 0.0)
+    monkeypatch.setattr(shared_state.time, "monotonic", lambda: 10_000.0)
+    assert shared_state.maybe_prune(db) is True
+    db.rollback()  # the prune's transaction did not commit
+    assert shared_state.prune_due() is True
+    assert shared_state.maybe_prune(db) is True
+    shared_state._commit(db, True)
+    assert shared_state.prune_due() is False
 
 
 # --------------------------------------------------------------------------- sessions
@@ -128,10 +158,44 @@ def test_db_limiter_window_and_retry_after(db):
     lim = quotas.DatabaseLimiter(clock=clock)
     assert [lim.acquire("c", 3)[0] for _ in range(3)] == [True, True, True]
     ok, retry = lim.acquire("c", 3)
-    assert not ok and retry == 40
+    # Full now; in the next minute this one still weighs fully at first, so wait until 1/3 of it slides out.
+    assert not ok and retry == 60
     assert lim.acquire("other", 3) == (True, 0)  # per client
-    clock.t += 40  # next window
+    clock.t += 40  # next window starts: the previous 3 still count fully
+    assert lim.acquire("c", 3)[0] is False
+    clock.t += 20  # 20 s in: previous minute weighs 2/3 -> 2 units
     assert lim.acquire("c", 3) == (True, 0)
+    assert lim.acquire("c", 3)[0] is False
+
+
+def test_db_limiter_is_a_sliding_window_no_double_burst(db):
+    """A fixed window would let 20 through around a boundary; the sliding estimate allows about 10."""
+    clock = Clock(5_000_095.0)  # 55 s into a window (5_000_040 is a window start)
+    lim = quotas.DatabaseLimiter(clock=clock)
+    assert sum(lim.acquire("c", 10)[0] for _ in range(10)) == 10
+    clock.t += 10  # 5 s into the next window: previous 10 weigh 55/60 -> 9
+    assert sum(lim.acquire("c", 10)[0] for _ in range(10)) == 1
+    clock.t += 25  # 30 s in: previous weighs 5
+    ok, retry = lim.acquire("c", 10, cost=5)
+    assert ok is False and retry == 6  # at 36 s the previous weighs 4: 4 + 1 + 5 <= 10
+    clock.t += 6
+    assert lim.acquire("c", 10, cost=5) == (True, 0)
+
+
+def test_db_limiter_prunes_by_its_own_clock(db):
+    """Windows are pruned relative to the limiter's clock, never by wall time."""
+    clock = Clock(100_020.0)  # far in the past by wall time
+    lim = quotas.DatabaseLimiter(clock=clock)
+    assert lim.acquire("c", 5) == (True, 0)
+    # Other writers' prunes (wall clock) leave quota windows alone.
+    assert shared_state.maybe_prune(db, force=True)
+    db.commit()
+    assert db.scalar(select(func.count()).select_from(QuotaWindow)) == 1
+    clock.t += 180  # two windows later: the old window is pruned on this acquire
+    lim._last_prune = float("-inf")
+    assert lim.acquire("c", 5) == (True, 0)
+    starts = db.scalars(select(QuotaWindow.window_start)).all()
+    assert starts == [int(clock.t // 60 * 60)]
 
 
 def test_db_limiter_all_or_nothing(db):
@@ -157,14 +221,12 @@ def test_resolve_uses_the_db_limiter(client, monkeypatch):
 # --------------------------------------------------------------------------- pruning
 def test_prune_removes_expired_rows(db):
     old = datetime.now(UTC) - timedelta(hours=1)
-    db.add(FlowState(key_hash="h1", kind="login", expires_at=old))
+    db.add(UsedFlow(key_hash="h1", kind="login", expires_at=old))
     db.add(WebSession(id_hash="h2", kind="person", subject="p", data={}, expires_at=old))
-    db.add(QuotaWindow(client_id="c", window_start=0, n=1))
     db.commit()
     assert shared_state.maybe_prune(db, force=True)
     db.commit()
-    assert db.get(FlowState, "h1") is None and db.get(WebSession, "h2") is None
-    assert db.scalar(select(func.count()).select_from(QuotaWindow)) == 0
+    assert db.get(UsedFlow, "h1") is None and db.get(WebSession, "h2") is None
 
 
 # --------------------------------------------------------------------------- two instances, one database
@@ -289,3 +351,26 @@ def test_admin_sessions_can_be_revoked_by_api(client, db):
     assert r.status_code == 200 and r.json() == {"revoked": 2}
     assert a.get("/admin", follow_redirects=False).status_code == 303
     assert b.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_parallel_consume_across_replicas_wins_once(shared_db):
+    e1, e2 = shared_db
+    makers = [sessionmaker(bind=e) for e in (e1, e2)]
+    wins: list[bool] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(6)
+
+    def worker(i):
+        s = makers[i % 2]()
+        barrier.wait()
+        ok = shared_state.consume_flow(s, "login", "same-state", time.time() + 600)
+        with lock:
+            wins.append(ok)
+        s.close()
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(wins) == [False] * 5 + [True]

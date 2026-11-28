@@ -39,7 +39,7 @@ from openresolve.auth.session import (
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import AccessLog, Identity, LinkEvent, LinkMethod, Person, PersonStatus
-from openresolve.services.shared_state import consume_flow, issue_flow
+from openresolve.services.shared_state import consume_flow
 from openresolve.ui.routes import _harden, templates
 
 router = APIRouter(prefix="/me", include_in_schema=False)
@@ -124,7 +124,7 @@ def login(request: Request, next: str = "/me", db: Session = Depends(get_db), ht
     except oidc.OIDCError:
         return message(request, "Sign-in unavailable",
                        "The identity provider could not be reached. Try again later.", 502)
-    issue_flow(db, "login", state, FLOW_TTL)
+    # No database write here: the state lives in the signed flow cookie until the callback uses it.
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(LOGIN_FLOW_COOKIE, sign("login", {"s": state, "n": nonce, "v": verifier, "next": safe_next(next)},
                                             FLOW_TTL),
@@ -143,7 +143,7 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "",
         return message(request, "Sign-in cancelled", "The identity provider did not sign you in.", 400,
                        action=("/me/login", "Try again"))
     if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
-            or not consume_flow(db, "login", state)):
+            or not consume_flow(db, "login", state, flow["exp"])):
         return message(request, "Sign-in expired", "This sign-in link is invalid, expired or was already used.", 400,
                        action=("/me/login", "Sign in again"))
     if not code:

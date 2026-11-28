@@ -220,7 +220,7 @@ active person, and a provider without a client id shows a labelled stub page to 
 dev mode off, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return `503` instead.
 
 The link `state` is signed, expires after 10 minutes, is bound to the session person and to an HttpOnly cookie
-(which also holds the PKCE verifier and nonce), and is single-use on every replica (`flow_state` table). Sessions are server-side rows; logout revokes them.
+(which also holds the PKCE verifier and nonce), and is single-use on every replica (`used_flow` table). Sessions are server-side rows; logout revokes them.
 
 ## Admin SSO
 
@@ -290,13 +290,14 @@ listed in [CHANGELOG.md](CHANGELOG.md). Known gaps:
   (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate.
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
   its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
-- Shared state lives in the database, so you can run more than one replica against one Postgres. Single-use
-  login and link states (`flow_state`), sessions (`web_session`), quota counters (`quota_window`) and failed admin
-  logins (`auth_failure`) are all tables. Logout revokes the session row. Rotating the admin token ends token
+- Shared state lives in the database, so you can run more than one replica against one Postgres. Used login
+  and link states (`used_flow`), sessions (`web_session`), quota counters (`quota_window`) and failed admin
+  logins (`auth_failure`) are all tables. Opening a login page writes nothing; only the callback does. Logout revokes the session row. Rotating the admin token ends token
   sessions. Expired rows are pruned on write, at most every 5 minutes per process. What is still per process: the
   OIDC discovery and JWKS caches (refetched after an hour or on an unknown key), and the client registry file.
-- Quotas use a fixed one-minute window. A client can use up to twice its limit across a minute boundary. Each
-  quota check is one extra database transaction.
+- Quotas use a sliding-window estimate over per-minute counters, so a burst across a minute boundary cannot
+  double the limit. It is an estimate: it assumes calls were spread evenly over the previous minute. Each quota
+  check is one extra database transaction.
 - New tables are created by `init_db` on startup (`create_all`). There are no migrations yet, so a schema change to
   an existing table needs a manual step.
 - Sync runs are not coordinated across replicas. Start one sync at a time.

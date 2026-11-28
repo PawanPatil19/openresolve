@@ -326,7 +326,7 @@ steps:
           <tr><td><code>OPENRESOLVE_BASE_URL</code></td><td>Public URL, used for OAuth redirects.</td></tr>
         </tbody>
       </table></div>
-      <p>You can run more than one replica against one Postgres database. Login and link states, sessions, quota counters and failed admin logins are stored in tables (<code>flow_state</code>, <code>web_session</code>, <code>quota_window</code>, <code>auth_failure</code>). A state can be used once, on any replica. Logout revokes the session on every replica. The app creates these tables on startup and prunes expired rows as it writes. Start one sync at a time, because syncs are not coordinated across replicas.</p>
+      <p>You can run more than one replica against one Postgres database. Login and link states, sessions, quota counters and failed admin logins are stored in tables (<code>used_flow</code>, <code>web_session</code>, <code>quota_window</code>, <code>auth_failure</code>). A state can be used once, on any replica. Opening a login page writes nothing to the database. Logout revokes the session on every replica. The app creates these tables on startup and prunes expired rows as it writes. Start one sync at a time, because syncs are not coordinated across replicas.</p>
 
       <h2 id="security">Security model</h2>
       <ul>
@@ -345,7 +345,7 @@ steps:
       <p>OpenResolve is alpha software (version <code>0.1.0a1</code>), an early MVP. Expect breaking changes. The main gaps before production use:</p>
       <ul>
         <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
-        <li>Quotas use a fixed one-minute window, so a client can use up to twice its limit across a minute boundary.</li>
+        <li>Quotas use a sliding-window estimate over per-minute counters. It assumes calls were spread evenly over the previous minute.</li>
         <li>There are no schema migrations yet. New tables are created on startup; changes to existing tables need a manual step.</li>
         <li>Admin group membership in the IdP is checked only at sign-in. Someone removed from the group keeps access until the 8-hour session ends. To end one admin's session at once, call <code>POST /admin/api/sessions/revoke</code>. There is no dual approval for manual links.</li>
         <li>The failed-token limit does not stop token guessing by itself, because a valid token always works. Use a long random admin token.</li>

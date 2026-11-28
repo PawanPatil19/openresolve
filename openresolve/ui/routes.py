@@ -452,8 +452,7 @@ def _start_sso(request: Request, db: Session, nxt: str, http) -> Response:
     except oidc.OIDCError:
         return message(request, db, "Sign-in unavailable", "The identity provider could not be reached. "
                        "Try again later.", 502)
-    from openresolve.services.shared_state import issue_flow
-    issue_flow(db, "admin-login", state, FLOW_TTL)
+    # No database write here: the state lives in the signed flow cookie until the callback uses it.
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(flow_cookie_name(state), sign("admin-login", {"s": state, "n": nonce, "v": verifier, "next": nxt},
                                             FLOW_TTL),
@@ -487,7 +486,7 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
     flow = unsign("admin-login", request.cookies.get(flow_cookie_name(state))) if state else None
     from openresolve.services.shared_state import consume_flow
     if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
-            or not consume_flow(db, "admin-login", state)):
+            or not consume_flow(db, "admin-login", state, flow["exp"])):
         return message(request, db, "Sign-in expired", "This sign-in link is invalid, expired or was already used.",
                        400, action=again)
     if not code:

@@ -39,7 +39,7 @@ from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import Conflict, LinkMethod, Person
 from openresolve.services.linking import LinkError, link_identity
-from openresolve.services.shared_state import consume_flow, issue_flow
+from openresolve.services.shared_state import consume_flow
 
 router = APIRouter(prefix="/me/link", include_in_schema=False)
 
@@ -110,7 +110,7 @@ def check_state(db: Session, state: str, flow_cookie: str | None, *, person_id: 
     if (flow is None or not hmac.compare_digest(str(flow.get("n", "")), str(st.get("n", "")))
             or flow.get("pid") != person_id or flow.get("prov") != provider):
         raise LinkError("state not bound to this browser")
-    if not consume_flow(db, "link", str(st["n"])):
+    if not consume_flow(db, "link", str(st["n"]), st["exp"]):
         raise LinkError("state already used")
     return flow
 
@@ -193,7 +193,7 @@ def dev_defaults(provider: str) -> dict:
 # --------------------------------------------------------------------------- routes
 @router.get("/{provider}/start")
 def start(request: Request, provider: str, person: Person = Depends(require_person),
-          db: Session = Depends(get_db), http: httpx.Client = Depends(oidc.http_client)):
+          http: httpx.Client = Depends(oidc.http_client)):
     mode = _check_provider(provider)
     n = secrets.token_urlsafe(16)
     verifier, challenge = oidc.pkce_pair()
@@ -216,7 +216,6 @@ def start(request: Request, provider: str, person: Person = Depends(require_pers
         resp = render(request, "me/link_stub.html", {
             "person": person, "provider": provider, "label": LABELS[provider], "state": state,
             "d": dev_defaults(provider)})
-    issue_flow(db, "link", n, FLOW_TTL)  # single-use across replicas
     # Bind the flow to this browser: a state minted here cannot be completed from another browser.
     resp.set_cookie(FLOW_COOKIE, sign("link-flow", {"pid": person.person_id, "prov": provider, "n": n,
                                                     "v": verifier, "nonce": nonce}, FLOW_TTL),

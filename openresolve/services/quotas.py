@@ -1,9 +1,9 @@
 """Per-client rate limiter (requests per minute).
 
-The default, ``DatabaseLimiter``, keeps a fixed one-minute window counter per client in the
-``quota_window`` table. Every replica shares it, and the increment is one conditional UPDATE, so
-concurrent replicas can never go over the limit. Because the window is fixed, a client can use up to
-twice its limit across a minute boundary.
+The default, ``DatabaseLimiter``, keeps per-minute counters per client in the ``quota_window`` table
+and applies a sliding-window estimate (the previous minute weighted by how much of it is still inside
+the last 60 seconds, plus the current minute). Every replica shares it, and the increment is one
+conditional UPDATE, so concurrent replicas can never go over the estimate.
 
 ``SlidingWindowLimiter`` is the in-process version, kept for tests (fake clock) and single-process use.
 Both share one interface: ``acquire(client_id, limit, cost=1) -> (allowed, retry_after_seconds)``.
@@ -17,7 +17,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from sqlalchemy import insert, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -61,14 +61,22 @@ class SlidingWindowLimiter:
 
 
 class DatabaseLimiter:
-    """Fixed one-minute window counters in the ``quota_window`` table, shared by all replicas.
+    """Sliding-window counters in the ``quota_window`` table, shared by all replicas.
 
-    ``engine`` defaults to the app engine (looked up per call). ``clock`` returns epoch seconds.
+    Each client has one row per calendar minute. The estimate for the last 60 seconds is
+    ``previous minute * (part of it still inside the last 60 s) + this minute``, the usual sliding-window
+    counter. The previous minute is closed, so reading it is stable; the current minute is changed only by
+    one conditional UPDATE (``n + cost <= limit - weighted previous``), so concurrent replicas never go
+    over. ``engine`` defaults to the app engine (looked up per call). ``clock`` returns epoch seconds.
     """
+
+    PRUNE_EVERY_SECONDS = 300
 
     def __init__(self, engine: Engine | None = None, clock: Callable[[], float] = time.time):
         self._engine = engine
         self._clock = clock
+        self._last_prune = float("-inf")
+        self._lock = threading.Lock()
 
     def _get_engine(self) -> Engine:
         if self._engine is not None:
@@ -76,17 +84,32 @@ class DatabaseLimiter:
         from openresolve import db
         return db.engine
 
+    @staticmethod
+    def _retry_after(limit: int, cost: int, prev: int, cur: int, elapsed: float) -> int:
+        """Seconds until ``cost`` more units fit, assuming no other traffic."""
+        if cur + cost <= limit:
+            # Wait for the previous minute to slide out far enough in this window.
+            if prev <= 0:
+                return 1
+            t = WINDOW_SECONDS * (1 - (limit - cur - cost) / prev)
+            return max(1, math.ceil(t - elapsed))
+        # This window is full: in the next one, this window's count weighs on until enough slides out.
+        t_next = WINDOW_SECONDS * (1 - (limit - cost) / cur) if cur > 0 else 0.0
+        return max(1, math.ceil(WINDOW_SECONDS - elapsed + max(0.0, t_next)))
+
     def acquire(self, client_id: str, limit: int, cost: int = 1) -> tuple[bool, int]:
         from openresolve.models import QuotaWindow
-        from openresolve.services.shared_state import maybe_prune
 
-        now = self._clock()
-        start = int(now // WINDOW_SECONDS * WINDOW_SECONDS)
-        retry = max(1, math.ceil(start + WINDOW_SECONDS - now))
         if cost > limit:
             return False, int(WINDOW_SECONDS)
+        now = self._clock()
+        start = int(now // WINDOW_SECONDS * WINDOW_SECONDS)
+        elapsed = now - start
+        weight = 1 - elapsed / WINDOW_SECONDS
         eng = self._get_engine()
         key = {"client_id": client_id, "window_start": start, "n": 0}
+        with self._lock:
+            prune = time.monotonic() - self._last_prune >= self.PRUNE_EVERY_SECONDS
         with eng.begin() as conn:
             dialect = eng.dialect.name
             if dialect in ("postgresql", "sqlite"):
@@ -103,14 +126,25 @@ class DatabaseLimiter:
                         conn.execute(insert(QuotaWindow).values(**key))
                 except IntegrityError:
                     pass
-            # One atomic conditional increment: it succeeds only while there is room.
+            prev = conn.scalar(select(QuotaWindow.n).where(
+                QuotaWindow.client_id == client_id, QuotaWindow.window_start == start - int(WINDOW_SECONDS))) or 0
+            room = limit - math.floor(prev * weight)
+            # One atomic conditional increment: it succeeds only while the estimate stays within the limit.
             res = conn.execute(update(QuotaWindow)
                                .where(QuotaWindow.client_id == client_id, QuotaWindow.window_start == start,
-                                      QuotaWindow.n + cost <= limit)
+                                      QuotaWindow.n + cost <= room)
                                .values(n=QuotaWindow.n + cost))
             ok = res.rowcount == 1
-            maybe_prune(conn)
-        return (True, 0) if ok else (False, retry)
+            cur = 0 if ok else (conn.scalar(select(QuotaWindow.n).where(
+                QuotaWindow.client_id == client_id, QuotaWindow.window_start == start)) or 0)
+            if prune:  # windows before the previous one, judged by this limiter's own clock
+                conn.execute(delete(QuotaWindow).where(QuotaWindow.window_start < start - int(WINDOW_SECONDS)))
+        if prune:  # only once the transaction has committed
+            with self._lock:
+                self._last_prune = time.monotonic()
+        if ok:
+            return True, 0
+        return False, self._retry_after(limit, cost, prev, cur, elapsed)
 
 
 _limiter: Limiter = DatabaseLimiter()

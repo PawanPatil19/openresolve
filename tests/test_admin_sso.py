@@ -22,7 +22,6 @@ TOKEN = "dev-admin-token"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     oidc.clear_caches()
-
     for name, value in {"oidc_issuer": "https://idp.test", "oidc_client_id": "dir-client",
                         "oidc_client_secret": "dir-secret", "admin_group": "openresolve-admins",
                         "admin_groups_claim": "groups", "admins": [], "admin_token_login": False,

@@ -20,7 +20,6 @@ TID = "72f988bf-86f1-41af-91ab-2d7cd011db47"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     oidc.clear_caches()
-
     for name, value in {"oidc_issuer": "", "oidc_client_id": "", "dev_mode": True, "github_oauth_client_id": "",
                         "google_oauth_client_id": "", "microsoft_client_id": "", "github_api_url": GH_API}.items():
         monkeypatch.setattr(settings, name, value)
