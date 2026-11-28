@@ -199,13 +199,35 @@ curl -s "https://openresolve.example.com/v1/events?after=40&limit=100" \
 | `identity.linked` | The account that was linked, or whose link was upgraded to a higher assurance |
 | `identity.revoked` | The account whose link was removed (by an admin, the person, sync, or a conflict decision) |
 | `person.deprovisioned` | Every account the offboarding cascade revoked. Each of them also has its own `identity.revoked` event just before |
+| `person.suspended` | The person's live accounts. They stop resolving; the links are kept |
+| `person.reactivated` | The person's live accounts, which resolve again after a suspension |
+
+**What a client sees.** The feed is filtered per client so it reveals nothing that `POST /v1/resolve`
+would not:
+
+- A ref is served only if its provider appears, on either side, in one of the client's allowed
+  `(from, to)` pairs. An event left with no refs is dropped (its id is still covered by `next`).
+- Refs of one `person.*` event are served together only when they are connected through the client's
+  allowed pairs (for example `github:...` and `slack:...` for a client allowed `github -> slack`).
+  Refs that are not connected are split into separate events that **share the same `id`**. A client
+  allowed only `github -> slack` and `github -> google` therefore never sees a person's Slack and Google
+  accounts in one event unless their GitHub account is in it too.
+
+**Settle window.** On Postgres an event id is allocated when the row is inserted, so a transaction that
+commits late can make a smaller id visible after a larger one was served, and a cursor `id > after` would
+skip it. The feed therefore serves events only once they are `events_settle_seconds` old
+(`OPENRESOLVE_EVENTS_SETTLE_SECONDS`, default `5`), and stops a page at the first younger event. The
+trade-off: events reach consumers up to that much later, and a transaction that takes longer than the
+window to commit can still be skipped. Raise it if your write transactions can be slow.
 
 How to consume it:
 
 - Store `next` and pass it as `after` on the next poll. When nothing is new, `next` equals `after`.
-  Ids increase but are **not contiguous**: internal event types are filtered out.
-- On `identity.revoked` or `person.deprovisioned`, drop every cached answer whose source or target ref is
-  in `refs`. On `identity.linked`, dropping cached misses for those refs lets the new link show up sooner.
+  Ids increase but are **not contiguous** (internal and filtered events are left out), and one id can
+  appear in several entries (see above). Never infer missed events from gaps; always resume from `next`.
+- On `identity.revoked`, `person.deprovisioned` or `person.suspended`, drop every cached answer whose
+  source or target ref is in `refs`. On `identity.linked` or `person.reactivated`, also drop cached misses
+  for those providers so the link shows up sooner.
 - Reading does not consume events. Any number of consumers can poll, each with its own cursor.
 - The feed carries refs only: no person ids, names, emails, actors or reasons.
 

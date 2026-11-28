@@ -169,3 +169,21 @@ def test_owned_http_client_closed():
         assert c._http.is_closed
     run(main())
 
+
+
+def test_in_flight_answer_is_not_cached_after_an_eviction():
+    holder: list[AsyncClient] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        holder[0].invalidate("slack:T0ACME:U0XYZ")
+        if req.url.path == "/v1/resolve:batch":
+            return httpx.Response(200, json={"results": [hit()]})
+        return httpx.Response(200, json=hit())
+
+    async def main() -> None:
+        client, server, _, _ = make(handler)
+        holder.append(client)
+        assert await client.resolve("github:1", to="slack") is not None
+        assert (await client.resolve_many(["github:2"], to="slack"))["github:2"] is not None
+        assert client.cache is not None and len(client.cache) == 0
+    run(main())

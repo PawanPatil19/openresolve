@@ -50,6 +50,9 @@ class Client(BaseClient):
         http_client: Your own ``httpx.Client`` (proxies, mTLS, transports). Not closed by ``close()``.
         sleep, clock: Injectable for tests.
         events_cursor: Resume the revocation feed from a persisted cursor.
+        cache_namespace: Added to every cache key (default: ``base_url``). Answers depend on the
+            caller's credentials, so share one ``ResolutionCache`` only between clients with the same
+            credentials, or give each a distinct namespace.
     """
 
     def __init__(
@@ -72,12 +75,13 @@ class Client(BaseClient):
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
         events_cursor: int | None = None,
+        cache_namespace: str | None = None,
     ) -> None:
         super().__init__(base_url, token=token, purpose=purpose, min_assurance=min_assurance, timeout=timeout,
                          max_retries=max_retries, backoff=backoff, max_backoff=max_backoff,
                          max_retry_after=max_retry_after, cache=cache, cache_max_ttl=cache_max_ttl,
                          negative_ttl=negative_ttl, cache_size=cache_size, clock=clock,
-                         events_cursor=events_cursor)
+                         events_cursor=events_cursor, cache_namespace=cache_namespace)
         self._owns_http = http_client is None
         self._http = http_client if http_client is not None else httpx.Client(timeout=timeout)
         self._sleep = sleep
@@ -133,8 +137,9 @@ class Client(BaseClient):
         hit, value = self._cached(key, use_cache)
         if hit:
             return value
+        gen = self._generation()
         result = self._parse_resolve(self._send("POST", "/v1/resolve", json=self._resolve_body(ref, to, scope)))
-        self._store(key, result, use_cache)
+        self._store(key, result, use_cache, gen)
         return result
 
     def resolve_many(self, refs: Iterable[str], *, to: str, purpose: str | None = None,
@@ -145,10 +150,11 @@ class Client(BaseClient):
         scope = self._scope(purpose, min_assurance)
         ordered, found, pending = self._split_cached(refs, to, scope, use_cache)
         for chunk in chunks(pending, MAX_BATCH):
+            gen = self._generation()
             resp = self._send("POST", "/v1/resolve:batch", json=self._batch_body(chunk, to, scope))
             for ref, value in zip(chunk, self._parse_batch(resp, chunk), strict=True):
                 found[ref] = value
-                self._store(self._key(ref, to, scope), value, use_cache)
+                self._store(self._key(ref, to, scope), value, use_cache, gen)
         return {ref: found[ref] for ref in ordered}
 
     def sync_revocations(self, *, limit: int = DEFAULT_EVENTS_PAGE) -> list[RevocationEvent]:

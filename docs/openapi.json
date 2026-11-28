@@ -205,7 +205,7 @@
           "Events"
         ],
         "summary": "List identity change events",
-        "description": "Poll the feed of link changes, oldest first.\n\nUse it to invalidate cached resolve answers before their `fresh_until`: on `identity.revoked`\nor `person.deprovisioned`, drop every cached answer whose source or target is in `refs`.\nOnly clients with `events: true` in `clients.yaml` may call it; others get the uniform 404.\nCosts 1 quota unit per call and writes one `access_log` row with purpose `events`.\nReading does not consume events: every consumer keeps its own cursor.",
+        "description": "Poll the feed of link changes, oldest first.\n\nUse it to invalidate cached resolve answers before their `fresh_until`: on `identity.revoked`,\n`person.deprovisioned` or `person.suspended`, drop every cached answer whose source or target is in\n`refs`; on `identity.linked` or `person.reactivated`, also drop cached \"not found\" answers for those\nproviders. Only refs of providers in the client's allowed pairs are served, grouped only as far as\nthe client could learn by resolving (see docs/api.md). Rows are served once they are\n`events_settle_seconds` old, so a late-committing transaction is not skipped by the cursor.\nOnly clients with `events: true` in `clients.yaml` may call it; others get the uniform 404.\nCosts 1 quota unit per call and writes one `access_log` row with purpose `events`.\nReading does not consume events: every consumer keeps its own cursor.",
         "operationId": "list_events_v1_events_get",
         "security": [
           {
@@ -419,17 +419,19 @@
           "id": {
             "type": "integer",
             "title": "Id",
-            "description": "Monotonic event id. Pass the largest one you processed as `after`."
+            "description": "Increasing event id; ids are not contiguous and one id may appear in several entries. Use the response's `next` as the following `after`."
           },
           "type": {
             "type": "string",
             "enum": [
               "identity.linked",
               "identity.revoked",
-              "person.deprovisioned"
+              "person.deprovisioned",
+              "person.suspended",
+              "person.reactivated"
             ],
             "title": "Type",
-            "description": "`identity.linked`: a link was created or upgraded. `identity.revoked`: a link was removed. `person.deprovisioned`: the person was offboarded; `refs` lists every link the cascade revoked."
+            "description": "`identity.linked`: a link was created or upgraded. `identity.revoked`: a link was removed. `person.deprovisioned`: the person was offboarded; `refs` lists every link the cascade revoked. `person.suspended`: the person's links stop resolving (they are kept). `person.reactivated`: the suspended person's links resolve again."
           },
           "refs": {
             "items": {

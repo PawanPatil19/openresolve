@@ -11,8 +11,8 @@ from openresolve.client._models import Resolution, split_ref
 
 __all__ = ["CacheKey", "ResolutionCache"]
 
-# (from_ref as given, to provider, purpose, min_assurance or "")
-CacheKey = tuple[str, str, str, str]
+# (from_ref as given, to provider, purpose, min_assurance or "", client namespace)
+CacheKey = tuple[str, str, str, str, str]
 
 DEFAULT_MAX_SIZE = 10_000
 DEFAULT_MAX_TTL = 900.0      # the server's default fresh_until window is 15 minutes
@@ -50,6 +50,9 @@ class ResolutionCache:
 
     `clock` returns wall-clock seconds since the epoch (it is compared with the server's
     `fresh_until`); tests inject a fake one.
+
+    `generation` increases on every eviction or clear. A caller that captures it before a request and
+    passes it to `put()` skips storing an answer an eviction made stale while the request was in flight.
     """
 
     def __init__(self, *, max_size: int = DEFAULT_MAX_SIZE, max_ttl: float = DEFAULT_MAX_TTL,
@@ -65,6 +68,13 @@ class ResolutionCache:
         self._lock = threading.Lock()
         self._entries: OrderedDict[CacheKey, _Entry] = OrderedDict()
         self._by_ref: dict[str, set[CacheKey]] = {}
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        """Bumped by every `evict_*()` and `clear()` call, whether or not it dropped anything."""
+        with self._lock:
+            return self._generation
 
     def __len__(self) -> int:
         with self._lock:
@@ -83,14 +93,20 @@ class ResolutionCache:
             self._entries.move_to_end(key)
             return True, entry.value
 
-    def put(self, key: CacheKey, value: Resolution | None) -> None:
-        """Cache a hit until min(fresh_until, now + max_ttl), or a miss for `negative_ttl`."""
+    def put(self, key: CacheKey, value: Resolution | None, *, generation: int | None = None) -> None:
+        """Cache a hit until min(fresh_until, now + max_ttl), or a miss for `negative_ttl`.
+
+        With `generation` (from `self.generation` before the request), do nothing if any eviction
+        happened since: the answer may predate a revocation.
+        """
         now = self._clock()
         if value is None:
             ttl = self.negative_ttl
         else:
             ttl = min(value.fresh_until.timestamp() - now, self.max_ttl)
         with self._lock:
+            if generation is not None and generation != self._generation:
+                return
             if key in self._entries:
                 self._remove(key)
             if ttl <= 0:
@@ -108,6 +124,7 @@ class ResolutionCache:
     def evict_ref(self, ref: str) -> int:
         """Drop every cached answer whose source or target is `ref`. Returns how many were dropped."""
         with self._lock:
+            self._generation += 1
             keys = list(self._by_ref.get(_ref_index_key(ref), ()))
             for key in keys:
                 self._remove(key)
@@ -119,6 +136,7 @@ class ResolutionCache:
     def evict_misses(self, to: str | None = None) -> int:
         """Drop cached misses (optionally only those for target provider `to`): a new link may answer them."""
         with self._lock:
+            self._generation += 1
             keys = [k for k, e in self._entries.items() if e.value is None and (to is None or k[1] == to)]
             for key in keys:
                 self._remove(key)
@@ -126,6 +144,7 @@ class ResolutionCache:
 
     def clear(self) -> None:
         with self._lock:
+            self._generation += 1
             self._entries.clear()
             self._by_ref.clear()
 

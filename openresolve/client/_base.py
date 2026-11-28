@@ -89,6 +89,7 @@ class BaseClient:
         cache_size: int = DEFAULT_MAX_SIZE,
         clock: Callable[[], float] = time.time,
         events_cursor: int | None = None,
+        cache_namespace: str | None = None,
     ) -> None:
         if not base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
@@ -97,6 +98,9 @@ class BaseClient:
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
         self.base_url = base_url.rstrip("/")
+        # Part of every cache key, so clients sharing one ResolutionCache never read each other's answers
+        # unless they use the same namespace (default: the server URL). See `Client` docs.
+        self.cache_namespace = self.base_url if cache_namespace is None else cache_namespace
         self._token = token
         self.purpose = purpose
         self.min_assurance = None if min_assurance is None else str(parse_assurance(min_assurance))
@@ -151,9 +155,8 @@ class BaseClient:
         ma = self.min_assurance if min_assurance is None else str(parse_assurance(min_assurance))
         return Scope(p, ma)
 
-    @staticmethod
-    def _key(ref: str, to: str, scope: Scope) -> CacheKey:
-        return (ref, to, scope.purpose, scope.min_assurance or "")
+    def _key(self, ref: str, to: str, scope: Scope) -> CacheKey:
+        return (ref, to, scope.purpose, scope.min_assurance or "", self.cache_namespace)
 
     @staticmethod
     def _resolve_body(ref: str, to: str, scope: Scope) -> dict[str, Any]:
@@ -182,9 +185,13 @@ class BaseClient:
             return False, None
         return self.cache.get(key)
 
-    def _store(self, key: CacheKey, value: Resolution | None, use_cache: bool) -> None:
+    def _generation(self) -> int | None:
+        """Cache generation to capture before a request and pass to `_store`."""
+        return self.cache.generation if self.cache is not None else None
+
+    def _store(self, key: CacheKey, value: Resolution | None, use_cache: bool, generation: int | None) -> None:
         if self.cache is not None and use_cache:
-            self.cache.put(key, value)
+            self.cache.put(key, value, generation=generation)
 
     def _split_cached(self, refs: Iterable[str], to: str, scope: Scope,
                       use_cache: bool) -> tuple[list[str], dict[str, Resolution | None], list[str]]:
@@ -334,8 +341,9 @@ class BaseClient:
         dropped = 0
         for event in events:
             dropped += self.cache.evict_refs(event.refs)
-            if event.type == "identity.linked":
-                # A new link can turn an earlier "not found" into a hit for that target provider.
+            # person.suspended is handled like a revocation by the eviction above.
+            if event.type in ("identity.linked", "person.reactivated"):
+                # A new (or restored) link can turn an earlier "not found" into a hit for that provider.
                 for provider in {self._provider(r) for r in event.refs}:
                     dropped += self.cache.evict_misses(to=provider)
         return dropped

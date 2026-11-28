@@ -1,6 +1,6 @@
 [project]
 name = "openresolve"
-version = "0.1.0"
+dynamic = ["version"]  # single source: openresolve/_version.py
 description = "Standard identity resolution API and SDK: resolve a person's account in one tool (GitHub, Slack, Google, Microsoft) to their account in another, safely."
 requires-python = ">=3.11"
 # `pip install openresolve` installs only the Python client (openresolve.Client / AsyncClient).
@@ -30,6 +30,10 @@ testpaths = ["tests"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+# Read statically from the file (setuptools parses the literal), so building never imports the package.
+version = { attr = "openresolve._version.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["openresolve*"]

@@ -65,6 +65,7 @@ Runnable examples: [`examples/quickstart.py`](../examples/quickstart.py),
 | `http_client` | `None` | Your own `httpx.Client`, for proxies, mTLS, custom transports or tests. `close()` leaves it open. |
 | `sleep`, `clock` | `time.sleep`, `time.time` | Injection points for tests. |
 | `events_cursor` | `None` | Resume the revocation feed from a cursor you persisted. |
+| `cache_namespace` | `base_url` | Added to every cache key. Answers depend on the client's credentials: share one `ResolutionCache` only between clients with the same credentials, or give each a distinct namespace. |
 
 Methods:
 
@@ -103,8 +104,9 @@ a two-part ref), `external_id`, `handle` (`str | None`), `assurance` (`Assurance
 ### `RevocationEvent`
 
 `RevocationEvent` is a frozen dataclass: `id`, `type` (`"identity.revoked"`,
-`"person.deprovisioned"` or `"identity.linked"`), `refs` (a tuple of `provider:tenant:external_id`)
-and `occurred_at`.
+`"person.deprovisioned"`, `"person.suspended"`, `"identity.linked"` or `"person.reactivated"`), `refs`
+(a tuple of `provider:tenant:external_id`) and `occurred_at`. Ids increase but are not contiguous, and
+one id can appear in more than one event; the client resumes from the server's `next`, never from gaps.
 
 ### `Assurance`
 
@@ -128,7 +130,10 @@ guarantees the answer without re-checking. The client caches:
 - a **hit** until `min(fresh_until, now + cache_max_ttl)`;
 - a **miss** for `negative_ttl` seconds (60 by default), so a burst of lookups for an unlinked
   person costs one request;
-- per `(ref as given, to, purpose, min_assurance)`, in an LRU of `cache_size` entries.
+- per `(ref as given, to, purpose, min_assurance, cache_namespace)`, in an LRU of `cache_size` entries.
+
+An answer that was in flight while `sync_revocations()` (or `invalidate()` / `clear_cache()`) evicted
+entries is returned but not cached, so it cannot bring back a revoked answer.
 
 A link can be revoked before `fresh_until`, for example when someone leaves the company or an admin
 unlinks a wrong account. **A consumer that caches must do one of the following:**
@@ -137,8 +142,9 @@ unlinks a wrong account. **A consumer that caches must do one of the following:*
    background thread or task (see `examples/async_example.py`). The call reads the
    `GET /v1/events` feed and evicts every cached answer whose **source or target** ref appears in an
    event. Short refs such as `github:12345` are matched against full refs such as
-   `github:acme:12345`. On `identity.linked`, cached misses for that provider are dropped too, so
-   new links show up at once. The cursor lives on the client. Persist `client.events_cursor` if you
+   `github:acme:12345`. `person.suspended` evicts like a revocation. On `identity.linked` and
+   `person.reactivated`, cached misses for that provider are dropped too, so new or restored links
+   show up at once. The cursor lives on the client. Persist `client.events_cursor` if you
    want to resume after a restart.
 2. **Or keep `cache_max_ttl` no longer than the delay you can accept between a revocation and
    your process noticing it.** The default of 900 seconds equals the server's default

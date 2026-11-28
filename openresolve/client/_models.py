@@ -62,7 +62,8 @@ class Assurance(StrEnum):
 
 
 AssuranceLike = Assurance | Literal["A1", "A2", "A3"]
-EventType = Literal["identity.revoked", "person.deprovisioned", "identity.linked"]
+EventType = Literal["identity.revoked", "person.deprovisioned", "person.suspended", "identity.linked",
+                    "person.reactivated"]
 
 
 def parse_assurance(value: AssuranceLike | str | None) -> Assurance | None:
@@ -114,7 +115,10 @@ class Resolution:
 
 @dataclass(frozen=True, slots=True)
 class RevocationEvent:
-    """One entry of the `GET /v1/events` feed. `refs` are the identities whose cached answers are now stale."""
+    """One entry of the `GET /v1/events` feed. `refs` are the identities whose cached answers are now stale.
+
+    Ids increase but are not contiguous, and one id may appear in several entries; never infer gaps.
+    """
 
     id: int
     type: str  # one of EventType; kept as str so new server event types do not break old clients

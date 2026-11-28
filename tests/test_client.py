@@ -338,10 +338,10 @@ def test_cache_is_lru_bounded():
     r = Resolution(ref="slack:T:U1", provider="slack", tenant="T", external_id="U1", handle=None,
                    assurance=Assurance.A3, fresh_until=datetime.fromtimestamp(T0, UTC) + timedelta(minutes=5))
     for i in range(3):
-        cache.put((f"github:{i}", "slack", PURPOSE, ""), r)
+        cache.put((f"github:{i}", "slack", PURPOSE, "", BASE), r)
     assert len(cache) == 2
-    assert cache.get(("github:0", "slack", PURPOSE, "")) == (False, None)
-    assert cache.get(("github:2", "slack", PURPOSE, ""))[0]
+    assert cache.get(("github:0", "slack", PURPOSE, "", BASE)) == (False, None)
+    assert cache.get(("github:2", "slack", PURPOSE, "", BASE))[0]
 
 
 def test_cache_disabled():
@@ -511,3 +511,72 @@ def test_integration_against_real_app(real_app, db):
     events = client.sync_revocations()
     assert any("slack:T0ACME:U0XYZ" in e.refs for e in events)
     assert client.resolve("github:acme:12345", to="slack") is None
+
+
+# --- review fixes: suspension events, in-flight races, cache namespace, version -----------------------
+
+def test_person_suspended_evicts_and_reactivated_drops_misses():
+    pages = {None: {"events": [event(1, "github:acme:12345", "slack:T0ACME:U0XYZ", type_="person.suspended")],
+                    "next": 1},
+             1: {"events": [event(2, "slack:T0ACME:U0XYZ", type_="person.reactivated")], "next": 2},
+             2: {"events": [], "next": 2}}
+    answers = [hit(), NOT_FOUND]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/events":
+            return feed(pages)(req)
+        a = answers.pop(0) if answers else hit()
+        return a if isinstance(a, httpx.Response) else httpx.Response(200, json=a)
+
+    client, server, _, _ = make(handler)
+    assert client.resolve("github:12345", to="slack") is not None
+    assert client.resolve("github:777", to="slack") is None  # cached miss
+    client.sync_revocations()
+    n = len(server.requests)
+    client.resolve("github:12345", to="slack")  # suspension evicted the hit
+    client.resolve("github:777", to="slack")    # reactivation dropped the slack miss
+    assert len(server.requests) == n + 2
+
+
+def test_in_flight_answer_is_not_cached_after_an_eviction():
+    holder: list[Client] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        holder[0].invalidate("slack:T0ACME:U0XYZ")  # a concurrent sync_revocations() evicts mid-request
+        if req.url.path == "/v1/resolve:batch":
+            return httpx.Response(200, json={"results": [hit()]})
+        return httpx.Response(200, json=hit())
+
+    client, server, _, _ = make(handler)
+    holder.append(client)
+    assert client.resolve("github:1", to="slack") is not None
+    assert client.resolve_many(["github:2"], to="slack")["github:2"] is not None
+    assert client.cache is not None and len(client.cache) == 0
+    client.resolve("github:1", to="slack")
+    assert len(server.requests) == 3
+
+
+def test_shared_cache_is_namespaced_per_client():
+    shared = ResolutionCache(clock=FakeClock())
+    a, sa, _, _ = make(ok(hit()), cache=shared)
+    server_b = Server(ok(hit("slack:T0OTHER:U0B")))
+    b = Client("https://other.test", token="other", purpose=PURPOSE, cache=shared, clock=FakeClock(),
+               http_client=httpx.Client(transport=httpx.MockTransport(server_b)))
+    a.resolve("github:1", to="slack")
+    assert b.resolve("github:1", to="slack").ref == "slack:T0OTHER:U0B"  # not a's answer
+    assert len(server_b.requests) == 1
+    c, sc, _, _ = make(ok(hit()), cache=shared, cache_namespace="team-c")
+    c.resolve("github:1", to="slack")
+    assert len(sc.requests) == 1 and a.cache_namespace == BASE
+
+
+def test_version_has_a_single_source():
+    import pathlib
+    import tomllib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    project = tomllib.loads((root / "pyproject.toml").read_text())
+    assert "version" not in project["project"] and project["project"]["dynamic"] == ["version"]
+    assert project["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "openresolve._version.__version__"}
+    src = (root / "openresolve" / "_version.py").read_text()
+    assert "import" not in src and f'__version__ = "{__version__}"' in src

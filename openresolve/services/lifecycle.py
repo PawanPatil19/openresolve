@@ -85,6 +85,11 @@ def _get(db: Session, person_id: str) -> Person:
     return person
 
 
+def _live_refs(db: Session, person_id: str) -> list[str]:
+    live = db.scalars(select(Identity).where(Identity.person_id == person_id, Identity.revoked_at.is_(None)))
+    return sorted(f"{i.provider}:{i.tenant}:{i.external_id}" for i in live)
+
+
 def deprovision_person(db: Session, person_id: str, *, actor: str, reason: str | None) -> Person:
     """Offboarding cascade: revoke every link, dismiss open suggestions, emit person.deprovisioned."""
     person = _get(db, person_id)
@@ -115,7 +120,8 @@ def suspend_person(db: Session, person_id: str, *, actor: str, reason: str | Non
     if person.status != PersonStatus.suspended:
         person.status = PersonStatus.suspended
         audit.record_link_event(db, action="person_suspended", actor=actor, person_id=person_id, reason=reason)
-        audit.emit(db, "person.suspended", {"person_id": person_id})
+        # refs: the links that stop resolving (served by GET /v1/events so caches drop them)
+        audit.emit(db, "person.suspended", {"person_id": person_id, "refs": _live_refs(db, person_id)})
     return person
 
 
@@ -126,7 +132,8 @@ def reactivate_person(db: Session, person_id: str, *, actor: str, reason: str | 
     if person.status != PersonStatus.active:
         person.status = PersonStatus.active
         audit.record_link_event(db, action="person_reactivated", actor=actor, person_id=person_id, reason=reason)
-        audit.emit(db, "person.reactivated", {"person_id": person_id})
+        # refs: the links that resolve again (lets caches drop stale "not found" answers)
+        audit.emit(db, "person.reactivated", {"person_id": person_id, "refs": _live_refs(db, person_id)})
     return person
 
 

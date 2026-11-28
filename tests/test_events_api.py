@@ -190,3 +190,73 @@ def test_events_flag_must_be_bool(tmp_path):
     f.write_text("clients:\n  - {id: x, purposes: [p], events: 'yes'}\n")
     with pytest.raises(ValueError, match="events"):
         load_registry(f)
+
+
+# --- per-client filtering ---------------------------------------------------------------------------
+
+def _registry(*pairs):
+    set_registry(ClientRegistry([Client(id="feed", purposes=frozenset({"p"}), allow=frozenset(pairs),
+                                        per_minute=600, dev_token="feed-token", events=True)]))
+    return {"Authorization": "Bearer feed-token"}
+
+
+def _link(db, person_id, provider, tenant, ext):
+    return linking.link_identity(db, person_id=person_id, provider=provider, tenant=tenant, external_id=ext,
+                                 handle=None, method=LinkMethod.provider_asserted, actor="system:sync")
+
+
+def test_feed_only_serves_refs_of_allowed_providers(api, db):
+    h = _registry(("github", "slack"))
+    p, _, _ = _person_with_links(db)
+    _link(db, p.person_id, "google", "acme.com", "g-dana")
+    lifecycle.deprovision_person(db, p.person_id, actor="system:scim", reason="left")
+    db.commit()
+    events = _feed(api, headers=h)["events"]
+    assert all(not r.startswith("google:") for e in events for r in e["refs"])
+    assert [e["refs"] for e in events if e["type"] == "person.deprovisioned"] == \
+        [["github:acme:5000", "slack:T0ACME:U0DANA"]]
+    nothing = _registry(("microsoft", "slack"))
+    assert [e["refs"] for e in _feed(api, headers=nothing)["events"]] == \
+        [["slack:T0ACME:U0DANA"], ["slack:T0ACME:U0DANA"], ["slack:T0ACME:U0DANA"]]  # linked, revoked, cascade
+
+
+def test_person_event_never_groups_refs_the_client_cannot_relate(api, db):
+    h = _registry(("github", "slack"), ("github", "google"))
+    p = lifecycle.upsert_person_from_scim(db, SCIM_USER)
+    _link(db, p.person_id, "slack", "T0ACME", "U0DANA")
+    _link(db, p.person_id, "google", "acme.com", "g-dana")
+    lifecycle.deprovision_person(db, p.person_id, actor="system:scim", reason="left")
+    db.commit()
+    dep = [e for e in _feed(api, headers=h)["events"] if e["type"] == "person.deprovisioned"]
+    assert [e["refs"] for e in dep] == [["google:acme.com:g-dana"], ["slack:T0ACME:U0DANA"]]
+    assert dep[0]["id"] == dep[1]["id"]
+
+
+def test_suspend_and_reactivate_are_in_the_feed_with_refs(api, db):
+    p, _, _ = _person_with_links(db)
+    cursor = _feed(api)["next"]
+    lifecycle.suspend_person(db, p.person_id, actor="admin:x", reason="leave")
+    lifecycle.reactivate_person(db, p.person_id, actor="admin:x", reason="back")
+    db.commit()
+    assert [(e["type"], e["refs"]) for e in _feed(api, after=cursor)["events"]] == [
+        ("person.suspended", ["github:acme:5000", "slack:T0ACME:U0DANA"]),
+        ("person.reactivated", ["github:acme:5000", "slack:T0ACME:U0DANA"]),
+    ]
+
+
+# --- settle window ----------------------------------------------------------------------------------
+
+def test_recent_events_wait_for_the_settle_window(api, db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from openresolve.config import settings
+
+    _person_with_links(db)
+    monkeypatch.setattr(settings, "events_settle_seconds", 60)
+    assert _feed(api) == {"events": [], "next": 0}
+    rows = db.scalars(select(OutboxEvent).where(OutboxEvent.type == "identity.linked")
+                      .order_by(OutboxEvent.id)).all()
+    rows[0].created_at = datetime.now(UTC) - timedelta(minutes=5)  # first settled, second still young
+    db.commit()
+    data = _feed(api)
+    assert [e["id"] for e in data["events"]] == [rows[0].id] and data["next"] == rows[0].id

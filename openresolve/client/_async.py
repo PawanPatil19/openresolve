@@ -54,12 +54,13 @@ class AsyncClient(BaseClient):
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.time,
         events_cursor: int | None = None,
+        cache_namespace: str | None = None,
     ) -> None:
         super().__init__(base_url, token=token, purpose=purpose, min_assurance=min_assurance, timeout=timeout,
                          max_retries=max_retries, backoff=backoff, max_backoff=max_backoff,
                          max_retry_after=max_retry_after, cache=cache, cache_max_ttl=cache_max_ttl,
                          negative_ttl=negative_ttl, cache_size=cache_size, clock=clock,
-                         events_cursor=events_cursor)
+                         events_cursor=events_cursor, cache_namespace=cache_namespace)
         self._owns_http = http_client is None
         self._http = http_client if http_client is not None else httpx.AsyncClient(timeout=timeout)
         self._sleep = sleep
@@ -116,9 +117,10 @@ class AsyncClient(BaseClient):
         hit, value = self._cached(key, use_cache)
         if hit:
             return value
+        gen = self._generation()
         resp = await self._send("POST", "/v1/resolve", json=self._resolve_body(ref, to, scope))
         result = self._parse_resolve(resp)
-        self._store(key, result, use_cache)
+        self._store(key, result, use_cache, gen)
         return result
 
     async def resolve_many(self, refs: Iterable[str], *, to: str, purpose: str | None = None,
@@ -128,10 +130,11 @@ class AsyncClient(BaseClient):
         scope = self._scope(purpose, min_assurance)
         ordered, found, pending = self._split_cached(refs, to, scope, use_cache)
         for chunk in chunks(pending, MAX_BATCH):
+            gen = self._generation()
             resp = await self._send("POST", "/v1/resolve:batch", json=self._batch_body(chunk, to, scope))
             for ref, value in zip(chunk, self._parse_batch(resp, chunk), strict=True):
                 found[ref] = value
-                self._store(self._key(ref, to, scope), value, use_cache)
+                self._store(self._key(ref, to, scope), value, use_cache, gen)
         return {ref: found[ref] for ref in ordered}
 
     async def sync_revocations(self, *, limit: int = DEFAULT_EVENTS_PAGE) -> list[RevocationEvent]:
