@@ -39,12 +39,13 @@
 <pre><span class="c"># CI failed for GitHub user 12345. Which Slack user gets the DM?</span>
 from openresolve import Client
 
-client = Client("https://openresolve.internal", token=TOKEN,
+client = Client("https://openresolve.internal", token="...",
                 purpose="ci-failure-notification")
-person = client.resolve("github:12345", to="slack")
+person = client.resolve("github:12345", to="slack")  <span class="c"># None if no answer</span>
 
-person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
-person.assurance  <span class="c"># Assurance.A3</span></pre>
+if person:
+    person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
+    person.assurance  <span class="c"># Assurance.A3</span></pre>
       </div>
     </section>
 
@@ -118,12 +119,15 @@ with Client(os.environ["OPENRESOLVE_URL"],
         ...  # not linked, or not permitted
     else:
         dm(person.external_id)  # "U0ALICE"</pre>
-<pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>results = client.resolve_many(
+<pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>client = Client(url, token=token, purpose="ci-failure-notification")
+
+results = client.resolve_many(
     ["github:12345", "github:67890"], to="slack"
 )
 <span class="c"># {"github:12345": Resolution(...), "github:67890": None}</span>
 
-<span class="c"># Poll every 30-60s to evict revoked answers from the cache</span>
+<span class="c"># With events: true for this client, poll every 30-60s</span>
+<span class="c"># to evict revoked answers from the cache</span>
 client.sync_revocations()</pre>
 <pre class="panel" id="p-curl" role="tabpanel" aria-labelledby="t-curl" hidden>curl -s $OPENRESOLVE_URL/v1/resolve \
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \

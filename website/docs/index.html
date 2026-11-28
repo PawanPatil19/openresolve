@@ -96,11 +96,9 @@ uvicorn openresolve.main:app --port 8000</pre>
 
       <h2 id="sdk">Python SDK</h2>
       <p>The SDK is a typed client for the <code>/v1</code> API, with sync (<code>Client</code>) and async (<code>AsyncClient</code>) flavours. Its only dependency is <code>httpx</code>, and importing it never imports server code.</p>
-<pre>pip install openresolve              <span class="c"># the client only</span>
-pip install "openresolve[server]"    <span class="c"># the resolver service</span>
-
-<span class="c"># Not on PyPI yet. Until then, install from Git:</span>
+<pre><span class="c"># The package is not on PyPI yet. Install the client from Git:</span>
 pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"</pre>
+      <p>Once it is published, <code>pip install openresolve</code> will install the client only and <code>pip install "openresolve[server]"</code> the resolver service.</p>
 <pre>from openresolve import Client
 
 client = Client("https://openresolve.internal", token="...", purpose="ci-failure-notification")
@@ -120,7 +118,7 @@ client.close()                                               <span class="c"># o
         <li><strong>Misses are <code>None</code>, not errors.</strong> That includes "not permitted" and answers below your <code>min_assurance</code>.</li>
         <li><strong>Retries</strong> on 429, connection errors, timeouts and 502/503/504, with jittered exponential backoff. A <code>Retry-After</code> longer than <code>max_retry_after</code> raises <code>RateLimitedError</code> at once.</li>
         <li><strong>Caching</strong>: hits are cached until <code>fresh_until</code> (capped by <code>cache_max_ttl</code>, 900s by default), and misses for <code>negative_ttl</code> (60s).</li>
-        <li><strong>Revocation</strong>: if you cache, call <code>sync_revocations()</code> every 30 to 60 seconds, or keep <code>cache_max_ttl</code> as short as the delay you can accept after someone is offboarded.</li>
+        <li><strong>Revocation</strong>: if you cache, either call <code>sync_revocations()</code> every 30 to 60 seconds, or keep <code>cache_max_ttl</code> as short as the delay you can accept after someone is offboarded. <code>sync_revocations()</code> needs <code>events: true</code> for your client in <code>clients.yaml</code>; without it the call raises <code>EventsNotEnabledError</code>, so use the short TTL instead.</li>
         <li><strong>Tokens</strong>: <code>token</code> can be a callable, called per request, so short-lived workload tokens work.</li>
         <li>One <code>Client</code> is thread-safe. Share it across the process.</li>
       </ul>
@@ -181,9 +179,11 @@ client.close()                                               <span class="c"># o
       </table></div>
       <ul>
         <li>Store <code>next</code> and pass it as <code>after</code> on the next poll. Ids increase but are not contiguous, so never infer missed events from gaps.</li>
+        <li>One id can appear in several entries, when the feed splits a person's refs for your client. Never dedupe by <code>id</code>.</li>
+        <li>New events are served once they are a few seconds old (<code>OPENRESOLVE_EVENTS_SETTLE_SECONDS</code>, default 5), so an empty page right after a change is expected.</li>
         <li>The feed is filtered per client and reveals nothing <code>/v1/resolve</code> would not. It carries refs only: no names, emails or reasons.</li>
         <li>Reading does not consume events, so any number of consumers can poll with their own cursors.</li>
-        <li>The SDK's <code>sync_revocations()</code> does all of this for you.</li>
+        <li>The SDK's <code>sync_revocations()</code> does all of this for you. It keeps the cursor in memory, so persist <code>client.events_cursor</code> and pass it back as <code>events_cursor=</code> after a restart to avoid re-reading the whole feed.</li>
       </ul>
 
       <h2 id="errors">Errors</h2>
