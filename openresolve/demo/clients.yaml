@@ -32,6 +32,7 @@ clients:
       - { from: github, to: google }      # orgs on Gmail / Chat
     min_assurance: A2
     events: true                          # may read GET /v1/events (revocations) to expire its cache
+    # email: true                         # may see email addresses (Google, Microsoft) in answers; off by default
     quota: { per_minute: 600 }
 
   - id: cve-agent

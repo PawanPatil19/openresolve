@@ -58,6 +58,16 @@ def test_invalid_min_assurance(tmp_path):
         load_registry(f)
 
 
+def test_email_setting(tmp_path, reg):
+    assert reg.get("ci-notifier").email is False  # off unless set
+    f = tmp_path / "c.yaml"
+    f.write_text("clients:\n  - {id: a, purposes: [p], allow: [], email: true}\n")
+    assert load_registry(f).get("a").email is True
+    f.write_text("clients:\n  - {id: a, purposes: [p], allow: [], email: 'yes'}\n")
+    with pytest.raises(ValueError, match="email must be true or false"):
+        load_registry(f)
+
+
 def test_get_set_registry():
     custom = ClientRegistry([])
     set_registry(custom)

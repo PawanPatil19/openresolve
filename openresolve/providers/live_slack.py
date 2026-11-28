@@ -1,10 +1,9 @@
 """Live Slack provider: pages ``users.list`` (bot token scopes ``users:read`` + ``users:read.email``).
 
 Email trust: Slack lets people edit their own profile email unless the workspace is provisioned and
-locked by the IdP (SAML SSO + SCIM). ``verified_email`` feeds the A3 email rule, so it is only
-A3-trustworthy when Slack is provisioned from the IdP; do not enable this provider in live mode for a
-workspace where members can change their own email. Even then we only pass the email through for full
-members of *this* team:
+locked by the IdP (SAML SSO + SCIM). So ``verified_email`` feeds the A3 email rule only when the operator
+says so with ``OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1``. Without it (the default), an email match is only an
+A0 suggestion for an admin. Either way we only pass the email through for full members of *this* team:
 
 - guests (``is_restricted`` / ``is_ultra_restricted``) are often invited by email outside the IdP, and
 - ``is_stranger`` users or users whose ``team_id`` is another team (Slack Connect, Enterprise Grid) have

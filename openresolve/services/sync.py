@@ -1,7 +1,9 @@
 """Provider sync: snapshot accounts, apply the A3 auto-link rules, create A0 suggestions.
 
 A3 rules (the ONLY automatic links):
-- Slack: provider-verified (IdP-managed) email HMAC == person's PiiVault.email_hmac.
+- Slack, only with ``OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1`` (Slack provisioned from the IdP, so members
+  cannot edit their email): full member's profile email HMAC == person's PiiVault.email_hmac. With the
+  setting off (the default), the same match is only an A0 suggestion for an admin to confirm.
 - GitHub: SAML external identity NameID == person's idp_subject.
 - Google Workspace / Microsoft Entra: directory accounts are admin-managed, so the directory email
   (Google ``primaryEmail``; Entra ``mail`` of Members only) HMAC == person's email_hmac. When the
@@ -105,7 +107,8 @@ def _upsert_account(db: Session, rec: ProviderAccountRecord) -> tuple[ProviderAc
 def _a3_match(db: Session, rec: ProviderAccountRecord) -> Person | None:
     """Apply the provider-specific A3 rules; only active people qualify."""
     queries = []
-    if rec.provider in ({"slack"} | DIRECTORY_PROVIDERS) and rec.verified_email:
+    email_rule = DIRECTORY_PROVIDERS | ({"slack"} if settings.slack_emails_from_idp else set())
+    if rec.provider in email_rule and rec.verified_email:
         queries.append(select(Person).join(PiiVault).where(PiiVault.email_hmac == email_hmac(rec.verified_email)))
     if rec.provider == "github" and rec.saml_name_id:
         queries.append(select(Person).where(Person.idp_issuer == settings.idp_issuer,
@@ -134,27 +137,46 @@ def _revoke_account_links(db: Session, acct: ProviderAccount, why: str) -> int:
     return n
 
 
+def _add_suggestion(db: Session, rec: ProviderAccountRecord, person: Person, score: int, reason: str) -> bool:
+    """Add one open A0 suggestion unless the person already has this provider or the pair was suggested
+    before (never re-suggest a dismissed pair)."""
+    has_provider_link = db.scalars(select(Identity.identity_id).where(
+        Identity.person_id == person.person_id, Identity.provider == rec.provider,
+        Identity.revoked_at.is_(None))).first()
+    if has_provider_link:
+        return False
+    exists = db.scalars(select(Suggestion.id).where(
+        Suggestion.person_id == person.person_id, Suggestion.provider == rec.provider,
+        Suggestion.tenant == rec.tenant, Suggestion.external_id == rec.external_id)).first()
+    if exists:
+        return False
+    db.add(Suggestion(person_id=person.person_id, provider=rec.provider, tenant=rec.tenant,
+                      external_id=rec.external_id, score=score, reason=reason, status="open"))
+    db.flush()
+    return True
+
+
+def _untrusted_email_suggestion(db: Session, rec: ProviderAccountRecord) -> int:
+    """Slack email that is not trusted for A3: suggest the one active person with that email (A0)."""
+    if rec.provider != "slack" or not rec.verified_email or settings.slack_emails_from_idp:
+        return 0
+    rows = db.scalars(select(Person).join(PiiVault).where(
+        PiiVault.email_hmac == email_hmac(rec.verified_email), Person.status == PersonStatus.active).limit(2)).all()
+    if len(rows) != 1:
+        return 0
+    reason = ("A0: Slack profile email matches this person's email. Slack emails are not trusted for "
+              "automatic links unless OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1.")
+    return int(_add_suggestion(db, rec, rows[0], 100, reason))
+
+
 def _suggest(db: Session, rec: ProviderAccountRecord, people: list[Person]) -> int:
     """Create A0 suggestions for an unmapped account (deduped; never re-suggest a dismissed pair)."""
-    created = 0
+    created = _untrusted_email_suggestion(db, rec)
     for person in people:
-        has_provider_link = db.scalars(select(Identity.identity_id).where(
-            Identity.person_id == person.person_id, Identity.provider == rec.provider,
-            Identity.revoked_at.is_(None))).first()
-        if has_provider_link:
-            continue
         score, reason = name_score(rec, person.display_name or "")
         if score < SUGGEST_THRESHOLD:
             continue
-        exists = db.scalars(select(Suggestion.id).where(
-            Suggestion.person_id == person.person_id, Suggestion.provider == rec.provider,
-            Suggestion.tenant == rec.tenant, Suggestion.external_id == rec.external_id)).first()
-        if exists:
-            continue
-        db.add(Suggestion(person_id=person.person_id, provider=rec.provider, tenant=rec.tenant,
-                          external_id=rec.external_id, score=int(round(score * 100)),
-                          reason=f"A0 heuristic: {reason}", status="open"))
-        created += 1
+        created += _add_suggestion(db, rec, person, int(round(score * 100)), f"A0 heuristic: {reason}")
     return created
 
 

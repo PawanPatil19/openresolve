@@ -73,6 +73,13 @@ class Settings:
     slack_api_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_API_URL", "https://slack.com/api"))
     # users:read, users:read.email
     slack_bot_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_BOT_TOKEN", ""))
+    # Trust Slack profile emails for A3 auto-links. Turn on only when Slack is provisioned from your IdP
+    # (SAML SSO + SCIM), so members cannot change their own email. Off: an email match is only an A0
+    # suggestion for an admin to review.
+    slack_emails_from_idp: bool = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_EMAILS_FROM_IDP", "0").strip().lower()
+        in {"1", "true", "yes"}
+    )
 
     # --- Google (Workspace + Gmail) and Microsoft (Entra ID + Outlook/M365) --------------------------
     # Tenants: Workspace primary domain ("consumer" for personal Gmail); Entra tenant id (GUID).

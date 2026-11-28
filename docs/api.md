@@ -92,6 +92,7 @@ clients:
       - { from: github, to: slack }
     min_assurance: A2                     # weakest link it accepts
     events: true                          # may read GET /v1/events
+    email: false                          # may see email addresses (default false)
     quota: { per_minute: 600 }            # quota units per rolling minute
 ```
 
@@ -135,7 +136,7 @@ Each link between a person and an account carries an assurance level:
 
 | Level | How the link was made | Resolvable |
 |---|---|---|
-| `A3` | Provider-asserted: IdP-managed email or SAML identity in the provider | yes |
+| `A3` | Provider-asserted: directory email (Google, Entra; Slack only with `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1`) or SAML identity in the provider | yes |
 | `A2` | Self-claim: the person signed in to the provider through OAuth | yes |
 | `A1` | Admin-linked with a written justification | yes, if the client allows A1 |
 | `A0` | Heuristic suggestion only | never; it is not a link |
@@ -167,15 +168,29 @@ curl -s https://openresolve.example.com/v1/resolve \
 `200`:
 
 ```json
-{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "assurance": "A2", "fresh_until": "2026-11-28T12:15:00Z"}
+{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "email": null, "assurance": "A2", "fresh_until": "2026-11-28T12:15:00Z"}
 ```
 
 | Field | Description |
 |---|---|
 | `ref` | Target account, long form. Use this as the key. |
-| `handle` | Cached display handle. It can change; never key on it. May be `null`. |
+| `handle` | Cached display handle, such as a GitHub login or Slack username. It can change; never key on it. May be `null`. Never an email address. |
+| `email` | The account's email address, or `null`. See [Emails](#emails). |
 | `assurance` | Weaker of the two links (`A1`/`A2`/`A3`) |
 | `fresh_until` | UTC time until which you may cache this answer |
+
+### Emails
+
+Bots should not see staff email addresses unless they need them. So:
+
+- `handle` is never an email. For `google` and `microsoft`, where the account's handle is its email
+  (primary email, user principal name), `handle` is `null`. Any other handle that looks like an email is
+  also `null`.
+- `email` is `null` unless the client has `email: true` in the clients file. Then, for those accounts,
+  `email` holds the address. Turn it on only for a client that sends email.
+- GitHub logins and Slack usernames are returned in `handle` as before.
+
+The access log and `GET /v1/events` hold refs only, never emails.
 
 If the person has several accounts in `to`, the highest-assurance, most recently verified one wins.
 Otherwise: `404 {"detail":"not_found"}`.
@@ -194,7 +209,7 @@ curl -s https://openresolve.example.com/v1/resolve:batch \
 `200`, results in request order, `null` where a subject did not resolve:
 
 ```json
-{"results": [{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "assurance": "A3",
+{"results": [{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "email": null, "assurance": "A3",
               "fresh_until": "2026-11-28T12:15:00Z"}, null]}
 ```
 

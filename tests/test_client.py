@@ -100,12 +100,20 @@ def test_package_import_does_not_load_server_modules():
 
 # --- resolve --------------------------------------------------------------------------------------
 
+def test_resolve_parses_email_field():
+    body = {**hit("google:acme.com:1048712", handle=None), "email": "alice@acme.com"}
+    client, _, _, _ = make(ok(body))
+    r = client.resolve("github:12345", to="google")
+    assert r is not None and (r.handle, r.email) == (None, "alice@acme.com")
+
+
 def test_resolve_hit_parses_resolution_and_sends_request():
     client, server, _, _ = make(ok(hit()))
     r = client.resolve("github:12345", to="slack")
     assert isinstance(r, Resolution)
     assert (r.ref, r.provider, r.tenant, r.external_id, r.handle) == (
         "slack:T0ACME:U0XYZ", "slack", "T0ACME", "U0XYZ", "alice")
+    assert r.email is None
     assert r.assurance is Assurance.A3 and r.assurance == "A3"
     assert r.fresh_until == datetime.fromtimestamp(T0 + 900, UTC)
     req = server.requests[0]

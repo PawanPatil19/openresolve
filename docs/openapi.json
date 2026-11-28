@@ -618,7 +618,19 @@
               }
             ],
             "title": "Handle",
-            "description": "Cached display handle (mutable; never use it as a key)."
+            "description": "Cached display handle, such as a GitHub login or Slack username (mutable; never use it as a key). Never an email address: it is `null` for providers whose handle is an email (`google`, `microsoft`)."
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "description": "The account's email address. Present only for clients with `email: true` in `clients.yaml`, and only when the account's handle is an email; otherwise `null`."
           },
           "assurance": {
             "type": "string",

@@ -1,6 +1,7 @@
 """Load demo data: ``python -m openresolve.seed`` (resets tables) or ``python -m openresolve.seed --no-reset``.
 
-Produces a realistic mix: A3 links from sync (GitHub SAML, Slack/Google/Microsoft directory email),
+Produces a realistic mix: A3 links from sync (GitHub SAML, Slack/Google/Microsoft directory email; the
+seed trusts the demo Slack's emails as if OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1),
 unmapped accounts (incl. a Workspace account with no person and an Entra guest), A0 suggestions, an A2 self-claim,
 an A1 admin link, one open conflict, one deprovisioned person and some access-log rows.
 """
@@ -40,10 +41,15 @@ def seed(db: Session) -> dict:
 
     # Always the fixture-backed mocks (GitHub, Slack, Google Workspace, Microsoft Entra), whatever
     # OPENRESOLVE_PROVIDER_MODE says: the demo must never call real APIs.
+    # The demo Slack workspace stands for one provisioned from the IdP, so its emails are trusted for A3
+    # (OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1). A real deployment decides this itself; the default is off.
     set_providers(mock_providers())
+    trust_slack = settings.slack_emails_from_idp
+    settings.slack_emails_from_idp = True
     try:
         stats = sync.run_sync(db)
     finally:
+        settings.slack_emails_from_idp = trust_slack
         set_providers(None)
 
     gh = settings.github_tenant

@@ -5,13 +5,19 @@
 **A standard identity resolution API and SDK.** OpenResolve answers one question, safely, for any code that
 needs it: *"who is this person in that tool?"*
 
-CI fails for GitHub user `12345`: which Slack user gets the DM? A ticket comes in from a Microsoft account:
+CI fails for GitHub user `1001`: which Slack user gets the DM? A ticket comes in from a Microsoft account:
 whose GitHub handle goes on the PR review? Instead of a hand-kept `users.yaml` or matching on email,
 you make one call:
 
 ```python
-client.resolve("github:12345", to="slack")   # -> slack:T0ACME:U0ALICE, assurance A3
+client.resolve("github:1001", to="slack")   # -> slack:T0ACME:U0ALICE, assurance A3
 ```
+
+(`github:1001` is Alice in the demo company that `python -m openresolve.seed` creates.)
+
+> **Alpha.** OpenResolve is early software (`0.1.0a1`) and not production-ready yet. See
+> [Status and known gaps](#status-and-known-gaps), the [threat model](docs/threat-model.md),
+> [SECURITY.md](SECURITY.md) and the [CHANGELOG](CHANGELOG.md).
 
 Answers come from people sourced from your IdP (SCIM) and linked to their GitHub, Slack, Google and
 Microsoft accounts on **immutable ids**. Every link carries an **assurance level**, and every call is
@@ -73,7 +79,7 @@ full example that DMs the commit author on Slack.
 curl -s https://openresolve.example.com/v1/resolve \
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"from":"github:12345","to":"slack","purpose":"ci-failure-notification"}'
-# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}
+# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","email":null,"assurance":"A3","fresh_until":"..."}
 ```
 
 | Endpoint | What it does |
@@ -110,7 +116,7 @@ Resolve someone the way the example CI notifier does:
 curl -s localhost:8000/v1/resolve \
   -H 'Authorization: Bearer dev-ci-notifier-token' -H 'Content-Type: application/json' \
   -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification"}'
-# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}
+# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","email":null,"assurance":"A3","fresh_until":"..."}
 
 python examples/ci_notifier.py --actor-id 1001 --repo acme/api --run-id 42   # dry-run DM (needs a checkout)
 ```
@@ -140,10 +146,18 @@ Tests: `python -m pytest -q`
 
 - Not-found and not-permitted return the same `404 {"detail":"not_found"}`, so clients can't enumerate the directory.
 - The events feed carries account refs only: no person ids, names or emails.
+- Resolve answers never put an email in `handle`. For Google and Microsoft accounts, whose handle is the
+  email, `handle` is `null`. Only a client with `email: true` in the clients file gets the address, in a
+  separate `email` field. GitHub logins and Slack usernames are returned as before.
 - A request may raise the client's assurance floor but never lower it.
 - Frozen, revoked, suspended and deprovisioned records are never resolvable.
 - Emails are stored only as a keyed HMAC (for matching) and encrypted ciphertext.
 - Deprovisioning revokes every link, emits `person.deprovisioned`, and dismisses open suggestions.
+  A client may still use a cached answer until its `fresh_until` (up to 15 minutes) unless it polls
+  `/v1/events`.
+
+The [threat model](docs/threat-model.md) covers the main threats and open gaps. Report vulnerabilities
+privately as described in [SECURITY.md](SECURITY.md).
 
 ## Providers
 
@@ -152,13 +166,13 @@ Sync pulls accounts from each enabled provider (`OPENRESOLVE_PROVIDERS`, default
 | Provider | Env vars | Account id (`external_id`) | Required scopes / permissions |
 |---|---|---|---|
 | GitHub (`live_github.py`, GraphQL v4) | `OPENRESOLVE_GITHUB_ORG`, `OPENRESOLVE_GITHUB_TOKEN`, `OPENRESOLVE_GITHUB_API_URL` (GHES: `https://host/api/v3`, GraphQL goes to `https://host/api/graphql`) | `databaseId` (never the login or email) | Token with `read:org`, plus `admin:org` to read SAML external identities. Or a GitHub App installation token with Members: read |
-| Slack (`live_slack.py`, `users.list`) | `OPENRESOLVE_SLACK_TEAM`, `OPENRESOLVE_SLACK_BOT_TOKEN`, `OPENRESOLVE_SLACK_API_URL` | user `id` | Bot scopes `users:read`, `users:read.email` |
+| Slack (`live_slack.py`, `users.list`) | `OPENRESOLVE_SLACK_TEAM`, `OPENRESOLVE_SLACK_BOT_TOKEN`, `OPENRESOLVE_SLACK_API_URL`, `OPENRESOLVE_SLACK_EMAILS_FROM_IDP` (default off) | user `id` | Bot scopes `users:read`, `users:read.email` |
 | Google Workspace (`live_google.py`, Admin SDK Directory) | `OPENRESOLVE_GOOGLE_TENANT` (primary domain), `OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN` | user `id` (= OIDC `sub`) | `https://www.googleapis.com/auth/admin.directory.user.readonly`, through a service account with domain-wide delegation that impersonates an admin |
 | Microsoft Entra ID (`live_microsoft.py`, Graph `/users`) | `OPENRESOLVE_MICROSOFT_TENANT` (tenant id), `OPENRESOLVE_MICROSOFT_CLIENT_ID`, `OPENRESOLVE_MICROSOFT_CLIENT_SECRET`, `OPENRESOLVE_GRAPH_API_URL` | object `id` (= OIDC `oid`) | `User.Read.All` **application** permission with admin consent (client-credentials flow) |
 
 A3 rules for these providers:
 
-- **Slack:** the profile email is trusted only when Slack is provisioned from the IdP, because otherwise people can edit their own email. Even then it is trusted only for full members of the team. Guests, Slack Connect users and users from other teams are synced with no email.
+- **Slack:** people can edit their own Slack email unless Slack is provisioned from the IdP (SAML SSO and SCIM). OpenResolve cannot check that, so you have to say so. Set `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1` to trust Slack profile emails for A3 links. It is off by default. While it is off, a Slack email that matches a person becomes an A0 suggestion in the unmapped queue for an admin to confirm. Links made earlier are kept. Either way only full members of the team count. Guests, Slack Connect users and users from other teams are synced with no email. The demo seed and `docker compose` turn the setting on, because the demo Slack stands for an IdP-provisioned workspace.
 - **Google and Microsoft:** the directory email (Google `primaryEmail`; Entra `mail`, members only, never guests) must match exactly one active person. If `OPENRESOLVE_IDP_ISSUER` is the Google issuer, or the Entra issuer for that tenant, the account id is also matched against the person's IdP subject. For Entra, that subject must be the `oid`.
 - **Suspended or blocked accounts:** a suspended Workspace account or a disabled Entra account is still the same person's account, so its link is kept. Only an account that has disappeared from the listing is treated as deleted.
 
@@ -219,7 +233,8 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 
 ## Status and known gaps
 
-OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
+OpenResolve is **alpha** software (`0.1.0a1`), an early MVP. It is not production-ready yet. Changes are
+listed in [CHANGELOG.md](CHANGELOG.md). Known gaps:
 
 **Security / deployment**
 - Resolve clients authenticate with a workload OIDC token or a static bearer token. GitHub Actions OIDC is
@@ -237,7 +252,7 @@ OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 - 401 and 422 requests (resolve and events) are not written to `access_log`.
 
 **Data correctness**
-- Slack emails are trusted as A3 on the assumption that Slack is provisioned from your IdP. Nothing verifies that.
+- Slack emails give A3 links only when you set `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1`. OpenResolve cannot verify that Slack really is provisioned from your IdP; that is your call.
 - Sync refuses to revoke when more than 20% of known accounts vanish in one run. A smaller but still wrong listing (e.g. a scoped delegated admin) can still revoke links.
 - GitHub Enterprise Server: sync works, but the self-service link flow still sends people to github.com.
 
@@ -249,6 +264,11 @@ OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 - Push delivery of events (webhooks or Pub/Sub), SDKs for languages other than Python, Jira / PagerDuty / GitLab providers, a Backstage plugin, OPA/Cedar policy, multi-tenant hosting.
 
 See [PRODUCT.md](PRODUCT.md) for the product reasoning.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for supported versions and how to report a vulnerability privately, and
+[docs/threat-model.md](docs/threat-model.md) for the threat model.
 
 ## License
 

@@ -87,7 +87,7 @@ Changes from the v0.1 design doc are marked.
 - Data model: people, identities, PII vault (HMAC + encryption), link events, access log
 - SCIM 2.0 inbound (Users: create, patch, deactivate) — mocked IdP push in dev
 - Provider sync with **mock GitHub and Slack providers** (real API clients behind the same interface)
-  - Slack A3 auto-link by IdP-managed email
+  - Slack A3 auto-link by IdP-managed email, opt-in with `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1` (otherwise an A0 suggestion)
   - GitHub A3 via SAML external identities
 - GitHub A2 self-claim (stubbed OAuth flow for local dev)
 - A1 admin manual link with mandatory justification

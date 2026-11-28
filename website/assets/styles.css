@@ -8,6 +8,9 @@
   --accent-fg: #ffffff;
   --code-bg: #0f172a;
   --code-fg: #e2e8f0;
+  --warn-bg: #fef3c7;
+  --warn-fg: #92400e;
+  --warn-border: #fcd34d;
   --radius: 12px;
   --max: 1120px;
   color-scheme: light;
@@ -23,6 +26,9 @@
     --accent-fg: #0b0f1a;
     --code-bg: #030712;
     --code-fg: #e5e7eb;
+    --warn-bg: #3b2a06;
+    --warn-fg: #fcd34d;
+    --warn-border: #92400e;
     color-scheme: dark;
   }
 }
@@ -74,6 +80,12 @@ pre .c { color: #94a3b8; }
 .hero { padding: 88px 0 56px; text-align: center; }
 .eyebrow { display: inline-block; font-size: 13px; font-weight: 600; color: var(--accent);
   border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; margin-bottom: 20px; }
+.hero-tags { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+.hero-tags .eyebrow { margin-bottom: 0; }
+.eyebrow a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.badge { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; color: var(--warn-fg);
+  background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 999px; padding: 4px 12px; }
+.badge:hover { text-decoration: none; filter: brightness(0.97); }
 .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.08; letter-spacing: -0.03em; margin: 0 auto 20px; max-width: 820px; }
 .hero p.lead { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 32px; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }

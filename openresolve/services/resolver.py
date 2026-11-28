@@ -20,6 +20,9 @@ from openresolve.services.policy import Client, get_registry
 _PART = re.compile(r"^[A-Za-z0-9._\-]{1,128}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_\-]{0,31}$")
 
+# Providers whose handle is the person's email address (Google primaryEmail, Microsoft UPN).
+EMAIL_HANDLE_PROVIDERS = frozenset({"google", "microsoft"})
+
 
 @dataclass(frozen=True)
 class SubjectRef:
@@ -34,7 +37,8 @@ class SubjectRef:
 @dataclass(frozen=True)
 class ResolveResult:
     ref: str            # e.g. slack:T0ACME:U0XYZ
-    handle: str | None
+    handle: str | None  # never an email address
+    email: str | None   # only for clients with `email: true`
     assurance: str      # min(source link, target link)
     fresh_until: str    # ISO8601 Z; consumers may cache until then
     person_id: str      # for logging only; never returned over the API
@@ -84,6 +88,24 @@ def _usable(identity: Identity | None) -> bool:
     return identity is not None and identity.revoked_at is None and identity.state == IdentityState.active
 
 
+def _is_email(provider: str, handle: str | None) -> bool:
+    return provider in EMAIL_HANDLE_PROVIDERS or (handle is not None and "@" in handle)
+
+
+def public_handle(identity: Identity, client: Client) -> tuple[str | None, str | None]:
+    """(handle, email) to return to `client`.
+
+    An email address is never sent as `handle`. For Google and Microsoft accounts it goes in `email`,
+    and only when the client has `email: true` in the clients file. An email-looking handle on any
+    other provider (for example typed in by an admin) is dropped, not passed on as an email.
+    """
+    handle = identity.handle
+    if not _is_email(identity.provider, handle):
+        return handle, None
+    allowed = client.email and identity.provider in EMAIL_HANDLE_PROVIDERS and handle is not None and "@" in handle
+    return None, (handle if allowed else None)
+
+
 def _lookup(db: Session, src: SubjectRef, to_provider: str, floor: str) -> tuple[Identity, Identity] | None:
     source = db.scalars(select(Identity).where(
         Identity.provider == src.provider, Identity.tenant == src.tenant,
@@ -122,9 +144,11 @@ def resolve(db: Session, client: Client, *, from_ref: str, to_provider: str, pur
                         result="hit", person_id=source.person_id)
     now = now or datetime.now(UTC)
     fresh = (now + timedelta(seconds=settings.resolve_ttl_seconds)).astimezone(UTC)
+    handle, email = public_handle(target, client)
     return ResolveResult(
         ref=f"{target.provider}:{target.tenant}:{target.external_id}",
-        handle=target.handle,
+        handle=handle,
+        email=email,
         assurance=min(source.assurance.value, target.assurance.value, key=ASSURANCE_RANK.__getitem__),
         fresh_until=fresh.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ"),
         person_id=source.person_id,

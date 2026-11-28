@@ -276,3 +276,70 @@ def test_anomaly_quiet_for_normal_traffic(api, db):
     for _ in range(25):
         api.post("/v1/resolve", json=body(), headers=CI)
     assert scan_signals(db) == []
+
+
+# --- emails -----------------------------------------------------------------------------------
+
+def _email_client(email: bool) -> dict[str, str]:
+    allow = frozenset({("github", "google"), ("github", "microsoft"), ("github", "slack")})
+    set_registry(ClientRegistry([Client(id="mailer", purposes=frozenset({"p"}), allow=allow,
+                                        dev_token="mailer-token", email=email)]))
+    return {"Authorization": "Bearer mailer-token"}
+
+
+def _seed_mail_person(db):
+    p = seed_alice(db)
+    link(db, p, "google", "1048712", tenant="acme.com", handle="alice@acme.com")
+    link(db, p, "microsoft", "oid-1", tenant="tid-1", handle="alice@acme.onmicrosoft.com")
+    db.commit()
+
+
+@pytest.mark.parametrize("to", ["google", "microsoft"])
+def test_email_handle_hidden_by_default(api, db, to):
+    _seed_mail_person(db)
+    h = _email_client(email=False)
+    r = api.post("/v1/resolve", json={**body(purpose="p"), "to": to}, headers=h)
+    assert r.status_code == 200
+    assert (r.json()["handle"], r.json()["email"]) == (None, None)
+    assert "@" not in r.text
+    rb = api.post("/v1/resolve:batch", json=batch(["github:12345"], purpose="p", to=to), headers=h)
+    assert rb.status_code == 200 and rb.json()["results"][0] is not None
+    assert "@" not in rb.text
+
+
+@pytest.mark.parametrize(("to", "addr"), [("google", "alice@acme.com"),
+                                          ("microsoft", "alice@acme.onmicrosoft.com")])
+def test_email_field_for_allowed_client(api, db, to, addr):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    data = api.post("/v1/resolve", json={**body(purpose="p"), "to": to}, headers=h).json()
+    assert (data["handle"], data["email"]) == (None, addr)
+    rb = api.post("/v1/resolve:batch", json=batch(["github:12345"], purpose="p", to=to), headers=h)
+    [res] = rb.json()["results"]
+    assert (res["handle"], res["email"]) == (None, addr)
+
+
+def test_non_email_handles_unchanged(api, db):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    data = api.post("/v1/resolve", json=body(purpose="p"), headers=h).json()
+    assert (data["handle"], data["email"]) == ("alice", None)
+
+
+def test_email_like_handle_on_other_provider_hidden(api, db):
+    p = make_person(db)
+    link(db, p, "github", "12345")
+    link(db, p, "slack", "U0XYZ", handle="alice@acme.com")  # e.g. typed in by an admin
+    db.commit()
+    data = api.post("/v1/resolve", json=body(), headers=CI).json()
+    assert (data["handle"], data["email"]) == (None, None)
+    h = _email_client(email=True)  # not passed on as an email either
+    data = api.post("/v1/resolve", json=body(purpose="p"), headers=h).json()
+    assert (data["handle"], data["email"]) == (None, None)
+
+
+def test_access_log_has_no_email(api, db):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    assert api.post("/v1/resolve", json={**body(purpose="p"), "to": "google"}, headers=h).status_code == 200
+    assert [row.subject_ref for row in logs(db)] == ["github:acme:12345"]

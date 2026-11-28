@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import select
 
+from openresolve.config import settings
 from openresolve.models import Identity, LinkMethod, PersonStatus, ProviderAccount, Suggestion
 from openresolve.providers.base import ProviderAccountRecord, set_providers
 from openresolve.providers.mock_github import MockGitHubProvider
@@ -21,6 +22,12 @@ class FakeProvider:
 def reset_registry():
     yield
     set_providers(None)
+
+
+@pytest.fixture(autouse=True)
+def trust_slack_emails(monkeypatch):
+    """Most tests here model a Slack provisioned from the IdP; tests of the default turn it off."""
+    monkeypatch.setattr(settings, "slack_emails_from_idp", True)
 
 
 def person(db, subject, given, family, email):
@@ -54,6 +61,74 @@ def test_slack_email_a3_and_hmac_only(db):
     acct = db.scalars(select(ProviderAccount).where(ProviderAccount.external_id == "U1")).one()
     assert isinstance(acct.email_hmac, bytes) and b"alice" not in acct.email_hmac.lower()
     assert [a.external_id for a in linking.unmapped_accounts(db)] == ["U2"]
+
+
+def test_slack_email_untrusted_by_default_is_a0_suggestion(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "zz-handle", verified_email="ALICE@acme.example", display_name="Somebody Else")])})
+    stats = run_sync(db)
+    assert links(db) == []
+    assert (stats["slack"]["linked"], stats["slack"]["suggestions"]) == (0, 1)
+    (s,) = db.scalars(select(Suggestion)).all()
+    assert (s.person_id, s.external_id, s.status, s.score) == (alice.person_id, "U1", "open", 100)
+    assert "OPENRESOLVE_SLACK_EMAILS_FROM_IDP" in s.reason
+    run_sync(db)  # dedupe
+    assert len(db.scalars(select(Suggestion)).all()) == 1
+
+
+def test_slack_email_off_no_duplicate_with_name_suggestion(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example", display_name="Alice Chen")])})
+    run_sync(db)
+    assert links(db) == []
+    (s,) = db.scalars(select(Suggestion)).all()
+    assert "Slack profile email" in s.reason
+
+
+def test_slack_email_turned_off_keeps_existing_links(db, monkeypatch):
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example")])})
+    run_sync(db)
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    run_sync(db)
+    (ident,) = links(db)
+    assert ident.person_id == alice.person_id and ident.assurance.value == "A3"
+
+
+def test_slack_emails_setting_from_env(monkeypatch):
+    from openresolve.config import Settings
+    monkeypatch.delenv("OPENRESOLVE_SLACK_EMAILS_FROM_IDP", raising=False)
+    assert Settings().slack_emails_from_idp is False
+    for on in ("1", "true", "TRUE"):
+        monkeypatch.setenv("OPENRESOLVE_SLACK_EMAILS_FROM_IDP", on)
+        assert Settings().slack_emails_from_idp is True
+    monkeypatch.setenv("OPENRESOLVE_SLACK_EMAILS_FROM_IDP", "0")
+    assert Settings().slack_emails_from_idp is False
+
+
+def test_seed_trusts_demo_slack_and_restores_setting(db, monkeypatch):
+    from openresolve.seed import seed
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    seed(db)
+    assert settings.slack_emails_from_idp is False
+    alice = linking.active_link(db, "slack", "T0ACME", "U0ALICE")
+    assert alice is not None and alice.assurance.value == "A3"
+
+
+def test_slack_email_setting_does_not_change_directory_rule(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"google": FakeProvider("google", "acme.com", [ProviderAccountRecord(
+        provider="google", tenant="acme.com", external_id="g1", handle="alice@acme.example",
+        verified_email="alice@acme.example")])})
+    run_sync(db)
+    (ident,) = links(db)
+    assert ident.person_id == alice.person_id and ident.assurance.value == "A3"
 
 
 def test_github_saml_a3(db):

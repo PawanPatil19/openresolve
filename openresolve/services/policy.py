@@ -33,6 +33,7 @@ class Client:
     per_minute: int = 60
     dev_token: str | None = None  # plain-text token, accepted only in dev mode
     events: bool = False  # may read the revocation feed `GET /v1/events`
+    email: bool = False  # may see email addresses in resolve answers (the `email` field)
     # SHA-256 hex digests of the client's tokens. More than one lets you rotate without downtime:
     # add the new hash, roll the callers, then remove the old one.
     token_hashes: frozenset[str] = frozenset()
@@ -159,6 +160,7 @@ def _parse_client(raw: dict) -> Client:
         per_minute=int((raw.get("quota") or {}).get("per_minute", 60)),
         dev_token=_parse_dev_token(raw.get("dev_token"), raw.get("id")),
         events=_parse_bool(raw.get("events", False), raw.get("id"), "events"),
+        email=_parse_bool(raw.get("email", False), raw.get("id"), "email"),
         token_hashes=_parse_hashes(raw.get("token_sha256"), raw.get("id")),
         oidc=None if raw.get("oidc") is None else parse_rule(raw["oidc"], raw.get("id")),
     )

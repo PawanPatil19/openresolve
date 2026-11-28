@@ -73,11 +73,18 @@ class BatchIn(BaseModel):
 class ResolveOut(BaseModel):
     """The person's account in the target provider."""
     model_config = ConfigDict(json_schema_extra={"examples": [
-        {"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "assurance": "A2",
+        {"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "email": None, "assurance": "A2",
          "fresh_until": "2026-11-28T12:15:00Z"},
     ]})
     ref: str = Field(description="Target account as `provider:tenant:external_id` (immutable id).")
-    handle: str | None = Field(description="Cached display handle (mutable; never use it as a key).")
+    handle: str | None = Field(description="Cached display handle, such as a GitHub login or Slack username "
+                                           "(mutable; never use it as a key). Never an email address: it is "
+                                           "`null` for providers whose handle is an email (`google`, "
+                                           "`microsoft`).")
+    email: str | None = Field(default=None, description="The account's email address. Present only for "
+                                                         "clients with `email: true` in `clients.yaml`, "
+                                                         "and only when the account's handle is an email; "
+                                                         "otherwise `null`.")
     assurance: str = Field(description="Weaker of the two links' assurance levels: `A1`, `A2` or `A3`.")
     fresh_until: str = Field(description="UTC timestamp (ISO 8601, `Z`). You may cache the answer until "
                                          "then; drop it earlier on a matching revocation event.")
@@ -86,15 +93,15 @@ class ResolveOut(BaseModel):
 class BatchOut(BaseModel):
     """Results in request order; `null` where the subject did not resolve."""
     model_config = ConfigDict(json_schema_extra={"examples": [
-        {"results": [{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "assurance": "A3",
+        {"results": [{"ref": "slack:T0ACME:U0ALICE", "handle": "alice", "email": None, "assurance": "A3",
                       "fresh_until": "2026-11-28T12:15:00Z"}, None]},
     ]})
     results: list[ResolveOut | None]
 
 
 def _out(r: ResolveResult | None) -> ResolveOut | None:
-    return None if r is None else ResolveOut(ref=r.ref, handle=r.handle, assurance=r.assurance,
-                                             fresh_until=r.fresh_until)
+    return None if r is None else ResolveOut(ref=r.ref, handle=r.handle, email=r.email,
+                                             assurance=r.assurance, fresh_until=r.fresh_until)
 
 
 @router.post("/resolve", response_model=ResolveOut, summary="Resolve one identity",

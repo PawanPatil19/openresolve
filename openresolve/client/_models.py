@@ -99,6 +99,8 @@ class Resolution:
 
     `ref` is the stable, immutable identifier (`slack:T0ACME:U0XYZ`); address people by
     `external_id`, never by `handle`, which is display-only and can change or be reused.
+    `handle` is never an email address. `email` is set only when the server lets this client see
+    emails (`email: true` in its clients file) and the account's handle is an email.
     """
 
     ref: str
@@ -108,6 +110,7 @@ class Resolution:
     handle: str | None
     assurance: Assurance
     fresh_until: datetime  # aware UTC; the server guarantees the answer until then
+    email: str | None = None
 
     def is_fresh(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) < self.fresh_until
@@ -134,6 +137,7 @@ def parse_resolution(data: Any) -> Resolution:
         ref = str(data["ref"])
         provider, tenant, external_id = split_ref(ref)
         handle = data.get("handle")
+        email = data.get("email")
         assurance = parse_assurance(str(data["assurance"]))
         fresh_until = parse_timestamp(str(data["fresh_until"]))
     except (KeyError, TypeError) as exc:
@@ -141,7 +145,7 @@ def parse_resolution(data: Any) -> Resolution:
     assert assurance is not None
     return Resolution(ref=ref, provider=provider, tenant=tenant, external_id=external_id,
                       handle=None if handle is None else str(handle), assurance=assurance,
-                      fresh_until=fresh_until)
+                      fresh_until=fresh_until, email=None if email is None else str(email))
 
 
 def parse_event(data: Any) -> RevocationEvent:
