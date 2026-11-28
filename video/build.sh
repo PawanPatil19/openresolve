@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 [ -n "${SKIP_RENDER:-}" ] || node render.mjs   # build/frames.mp4 (silent, near-lossless); SKIP_RENDER=1 reuses it
+[ -f build/frames.mp4 ] || { echo "build/frames.mp4 is missing: run without SKIP_RENDER first" >&2; exit 1; }
 python3 music.py build/music.wav       # build/music.wav (synthesized soundtrack)
 
 assets=../website/assets

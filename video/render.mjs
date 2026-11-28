@@ -29,7 +29,9 @@ const canvas = page.locator('#c');
 
 const stillsArg = process.argv.indexOf('--stills');
 if (stillsArg !== -1) {
-  for (const t of process.argv[stillsArg + 1].split(',').map(Number)) {
+  const list = process.argv[stillsArg + 1];
+  if (!list) { console.error('usage: node video/render.mjs --stills 4,12.5,33'); process.exit(2); }
+  for (const t of list.split(',').map(Number)) {
     await page.evaluate((x) => window.render(x), t);
     await canvas.screenshot({ path: join(out, `still-${t}.png`) });
   }

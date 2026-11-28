@@ -314,7 +314,7 @@ function sceneGraph(t) {
     });
     alpha(env(t, S + 7.8, E), () => {
       const y = 238;
-      const parts = [['A3', C.green, 'provider-asserted'], ['A2', C.accent, 'self-claimed via OAuth'], ['A1', C.amber, 'admin-approved']];
+      const parts = [['A3', C.green, 'provider-asserted'], ['A2', C.accent, 'self-claimed via OAuth'], ['A1', C.amber, 'admin-linked']];
       let total = 0; const gap = 44;
       parts.forEach(([l, , d]) => { total += measure(l, 24, 800) + 10 + measure(d, 24, 500) + gap; });
       let x = W / 2 - (total - gap) / 2;

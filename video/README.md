@@ -16,8 +16,12 @@ Needs Node with Playwright and Chromium, Python 3 with numpy, ffmpeg (with libx2
 Inter and JetBrains Mono fonts installed (the canvas falls back to DejaVu without them).
 
 ```bash
-./video/build.sh
+cd video && npm install playwright@1.63.0 && npx playwright install chromium && cd ..
+pip install numpy
+./video/build.sh            # SKIP_RENDER=1 ./video/build.sh re-encodes from an existing render
 ```
+
+`render.mjs` resolves Playwright from `video/node_modules` (git-ignored) or `NODE_PATH`.
 
 Rendering takes roughly 10 to 15 minutes, mostly frame capture. Intermediate files go to
 `video/build/`, which is git-ignored.
@@ -28,8 +32,8 @@ Rendering takes roughly 10 to 15 minutes, mostly frame capture. Intermediate fil
 |---|---|---|
 | 0:00 | Title | Who is this person in that tool? |
 | 0:06 | The problem | A CI job fails and the bot must DM the author on Slack, but the GitHub and Slack emails differ. |
-| 0:16 | The usual fixes | Mapping files, email matching and directory dumps go stale, misroute alerts and leak PII. |
-| 0:25 | Meet OpenResolve | People come from the IdP; accounts link on immutable IDs with assurance levels A3, A2, A1. |
+| 0:16 | The usual fixes | Mapping files, email matching and directory dumps go stale, misroute alerts and keep messaging people who left. |
+| 0:25 | Meet OpenResolve | People come from the IdP; accounts link on immutable IDs with assurance levels A3, A2, A1 (provider-asserted, self-claimed, admin-linked). |
 | 0:39 | One call | `client.resolve("github:12345", to="slack")` returns the Slack user and the DM is delivered. |
 | 0:50 | Built to be trusted | Purpose-scoped, quota-limited, audited lookups; deprovisioning revokes every link. |
 | 0:58 | Outro | Repository and website links. |

@@ -61,6 +61,18 @@ if person:
           </video>
         </div>
         <p class="video-note">No narration: the story is told in on-screen captions. Original music, synthesized for this video.</p>
+        <details class="transcript">
+          <summary>Read the video transcript</summary>
+          <ol>
+            <li><strong>OpenResolve.</strong> Who is this person in that tool?</li>
+            <li><strong>The problem.</strong> A CI job fails on main and the bot has to DM the author on Slack. But their GitHub email (alice.codes@gmail.com) doesn't match their Slack email (alice@acme.com).</li>
+            <li><strong>The usual fixes.</strong> Teams improvise with a mapping file, email matching or a full directory dump. They go stale, misroute alerts and keep messaging people who left.</li>
+            <li><strong>Meet OpenResolve.</strong> Your IdP is the source of truth for who exists. Alice's GitHub, Slack, Google and Microsoft accounts link to her on immutable IDs, each with an assurance level: A3 provider-asserted, A2 self-claimed via OAuth, A1 admin-linked.</li>
+            <li><strong>One call.</strong> From any code, through the REST API or the Python SDK: <code>client.resolve("github:12345", to="slack")</code> returns <code>slack:T0ACME:U0ALICE</code> at A3, and the CI bot's DM reaches Alice.</li>
+            <li><strong>Built to be trusted.</strong> Every lookup is purpose-scoped, quota-limited and audited, with no enumeration. When Alice is deprovisioned in the IdP, all four links are revoked and a <code>person.deprovisioned</code> event is published.</li>
+            <li><strong>Get it.</strong> Open source and self-hosted: github.com/PawanPatil19/openresolve and openresolve.vercel.app.</li>
+          </ol>
+        </details>
       </div>
     </section>
 
