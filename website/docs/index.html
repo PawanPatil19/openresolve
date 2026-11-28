@@ -317,7 +317,7 @@ steps:
           <tr><td><code>OPENRESOLVE_HMAC_KEY</code></td><td>Key for the email HMAC used for matching.</td></tr>
           <tr><td><code>OPENRESOLVE_FERNET_KEY</code></td><td>Key that encrypts stored emails.</td></tr>
           <tr><td><code>OPENRESOLVE_SCIM_TOKEN</code></td><td>Bearer token your IdP uses for SCIM.</td></tr>
-          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN</code></td><td>Break-glass bearer token for <code>/admin/api/*</code> (audited as <code>admin:token</code>).</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN</code></td><td>Break-glass bearer token for <code>/admin/api/*</code> (audited as <code>admin:token</code>). Outside dev mode it must be at least 32 characters, like <code>OPENRESOLVE_SCIM_TOKEN</code>.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMIN_GROUP</code></td><td>IdP group whose members may use the admin console.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMIN_GROUPS_CLAIM</code></td><td>ID-token claim that lists groups. Default <code>groups</code>.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMINS</code></td><td>Comma-separated admin allowlist: IdP <code>sub</code> values or verified emails.</td></tr>

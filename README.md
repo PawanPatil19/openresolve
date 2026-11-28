@@ -254,7 +254,7 @@ stops working.
 Each admin's actions are written to `link_event` as `admin:<verified email>`, or `admin:<sub>` when the token has
 no verified email. The console shows the signed-in admin's name.
 
-The shared `OPENRESOLVE_ADMIN_TOKEN` stays as a break-glass and automation path. It works as a bearer token for
+The shared `OPENRESOLVE_ADMIN_TOKEN` (at least 32 characters outside dev mode, like the SCIM token) stays as a break-glass and automation path. It works as a bearer token for
 `/admin/api/*`, and those calls are audited as `admin:token`. The API does not accept the console cookie. Pasting
 the token into the console works only in dev mode, or with `OPENRESOLVE_ADMIN_TOKEN_LOGIN=1`. Rotating the token
 ends every token session. SSO sessions are not affected.

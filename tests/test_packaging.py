@@ -17,8 +17,8 @@ def test_demo_clients_file_is_a_package_resource():
 
 def test_production_refuses_the_demo_registry(monkeypatch):
     from openresolve.config import Settings, check_production_secrets
-    for k, v in {"OPENRESOLVE_DEV_MODE": "0", "OPENRESOLVE_HMAC_KEY": "h", "OPENRESOLVE_SCIM_TOKEN": "s",
-                 "OPENRESOLVE_ADMIN_TOKEN": "a",
+    for k, v in {"OPENRESOLVE_DEV_MODE": "0", "OPENRESOLVE_HMAC_KEY": "h", "OPENRESOLVE_SCIM_TOKEN": "s" * 32,
+                 "OPENRESOLVE_ADMIN_TOKEN": "a" * 32,
                  "OPENRESOLVE_FERNET_KEY": "x2Vb5k3c3VJdE8n0Yp9cS1QwM3hYbG1uR0l4dE5jT2Q="}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("OPENRESOLVE_CLIENTS_FILE", raising=False)

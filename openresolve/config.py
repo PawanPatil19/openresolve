@@ -153,6 +153,8 @@ class Settings:
     slack_tenant: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_TEAM", "T0ACME"))
 
 
+MIN_SECRET_TOKEN_LENGTH = 32
+
 DEV_DEFAULTS = {
     "OPENRESOLVE_HMAC_KEY": "dev-hmac-key-change-me",
     "OPENRESOLVE_FERNET_KEY": "Y2hhbmdlLW1lLWRldi1rZXktMzItYnl0ZXMtbG9uZyE=",
@@ -173,9 +175,15 @@ def check_production_secrets(s: "Settings") -> None:
     bad = [k for k, v in current.items() if v == DEV_DEFAULTS[k]]
     if Path(s.clients_file).resolve() == DEMO_CLIENTS_FILE.resolve():
         bad.append("OPENRESOLVE_CLIENTS_FILE (the bundled demo registry, whose tokens are public)")
+    # The admin and SCIM tokens are checked before the failure limit applies (so a lockout can't block the
+    # break-glass token), which means guessing is only slowed, not capped. Require long random values.
+    for name, value in (("OPENRESOLVE_ADMIN_TOKEN", s.admin_token), ("OPENRESOLVE_SCIM_TOKEN", s.scim_token)):
+        if value != DEV_DEFAULTS[name] and len(value) < MIN_SECRET_TOKEN_LENGTH:
+            bad.append(f"{name} (shorter than {MIN_SECRET_TOKEN_LENGTH} characters; use e.g. "
+                       "python -c 'import secrets; print(secrets.token_urlsafe(32))')")
     if bad:
         raise RuntimeError(
-            "Refusing to start: these settings still use public dev defaults: " + ", ".join(bad) + ". "
+            "Refusing to start: these settings are unsafe (public dev defaults or too weak): " + ", ".join(bad) + ". "
             "Set real values (see the Deployment docs), or set OPENRESOLVE_DEV_MODE=1 for a local demo.")
 
 
