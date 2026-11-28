@@ -104,7 +104,7 @@ uvicorn openresolve.main:app --port 8000</pre>
         </tbody>
       </table></div>
 <pre>curl -s $OPENRESOLVE_URL/v1/resolve \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
   -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification","min_assurance":"A3"}'</pre>
       <p>Response <code>200</code>:</p>
 <pre>{
@@ -135,7 +135,7 @@ resolve("github:1001", "slack", "ci-failure-notification")</pre>
       <h2 id="batch">Batch resolve</h2>
       <p><code>POST /v1/resolve:batch</code> resolves up to 50 subjects to one provider. Results come back in request order, with <code>null</code> for any subject that was not found. Each subject counts against the client's quota.</p>
 <pre>curl -s $OPENRESOLVE_URL/v1/resolve:batch \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
   -d '{"to":"slack","purpose":"ci-failure-notification","subjects":["github:1001","github:1002"]}'
 
 {"results": [{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}, null]}</pre>

@@ -6,7 +6,7 @@
   <title>OpenResolve: open-source identity resolution</title>
   <meta name="description" content="OpenResolve is an open-source, self-hosted identity resolver. Ask who a person is in another tool, such as GitHub to Slack, and get an answer linked on immutable IDs, with an assurance level, through a scoped and audited API.">
   <meta property="og:title" content="OpenResolve: who is this person in that tool?">
-  <meta property="og:description" content="Open-source, self-hosted identity resolution across GitHub, Slack, Google, Microsoft and your IdP. REST API and SDK.">
+  <meta property="og:description" content="Open-source, self-hosted identity resolution across GitHub, Slack, Google, Microsoft and your IdP. REST API, with a Python SDK on the way.">
   <meta property="og:type" content="website">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/styles.css">
@@ -31,7 +31,7 @@
       <div class="wrap">
         <span class="eyebrow">Open source · Apache-2.0 · Self-hosted</span>
         <h1>Who is this person in that tool?</h1>
-        <p class="lead">OpenResolve maps one person across GitHub, Slack, Google, Microsoft and your IdP on immutable IDs. Your code asks a single question through a REST API or SDK and gets a trustworthy, audited answer.</p>
+        <p class="lead">OpenResolve maps one person across GitHub, Slack, Google, Microsoft and your IdP on immutable IDs. Your code asks a single question through a REST API and gets a trustworthy, audited answer.</p>
         <div class="cta">
           <a class="btn primary" href="/docs#quickstart">Get started</a>
           <a class="btn" href="https://github.com/PawanPatil19/openresolve">View on GitHub</a>
@@ -89,7 +89,7 @@ curl -s https://openresolve.internal/v1/resolve \
       <div class="wrap two">
         <div>
           <h2>One question, from any code</h2>
-          <p class="section-lead" tight>Call the REST API from a CI job, a chat bot, an incident tool or a backend service. Batch up to 50 subjects in one request.</p>
+          <p class="section-lead tight">Call the REST API from a CI job, a chat bot, an incident tool or a backend service. Batch up to 50 subjects in one request.</p>
           <ul class="check">
             <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in <code>config/clients.yaml</code>.</li>
             <li><strong>Quotas per client.</strong> Over-limit requests get <code>429</code> with <code>Retry-After</code>.</li>
@@ -103,7 +103,7 @@ curl -s https://openresolve.internal/v1/resolve \
             <button class="tab" role="tab" aria-selected="false" aria-controls="p-batch" id="t-batch">Batch</button>
           </div>
 <pre class="panel" id="p-curl" role="tabpanel" aria-labelledby="t-curl">curl -s $OPENRESOLVE_URL/v1/resolve \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "from": "github:1001",
@@ -114,16 +114,17 @@ curl -s https://openresolve.internal/v1/resolve \
 
 resp = httpx.post(
     f"{os.environ['OPENRESOLVE_URL']}/v1/resolve",
-    headers={"Authorization": f"Bearer {os.environ['TOKEN']}"},
+    headers={"Authorization": f"Bearer {os.environ['OPENRESOLVE_TOKEN']}"},
     json={"from": "github:1001", "to": "slack",
           "purpose": "ci-failure-notification"},
 )
 if resp.status_code == 404:
-    pass  # not linked, or not permitted
+    person = None  # not linked, or not permitted
 else:
+    resp.raise_for_status()
     person = resp.json()  # {"ref": "slack:T0ACME:U0ALICE", ...}</pre>
 <pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>curl -s $OPENRESOLVE_URL/v1/resolve:batch \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "to": "slack",
@@ -159,7 +160,7 @@ else:
       <div class="wrap two">
         <div>
           <h2>An admin console included</h2>
-          <p class="section-lead" tight>Review people and their linked accounts, work the unmapped and conflict queues, and read the audit trail. People sign in with SSO to see and manage their own links.</p>
+          <p class="section-lead tight">Review people and their linked accounts, work the unmapped and conflict queues, and read the audit trail. People sign in with SSO to see and manage their own links.</p>
           <a class="btn" href="/docs#admin">Read about the console</a>
         </div>
         <div class="shot"><img src="/assets/ui-overview.png" alt="OpenResolve admin console overview with counts of people, linked identities and open queues" loading="lazy" width="1280" height="800"></div>

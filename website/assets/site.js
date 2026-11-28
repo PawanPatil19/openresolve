@@ -13,8 +13,11 @@ document.querySelectorAll('[role="tablist"]').forEach((list) => {
     tab.tabIndex = i === 0 ? 0 : -1;
     tab.addEventListener('click', () => select(tab));
     tab.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      const n = tabs.length;
+      const target = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+      if (target === undefined) return;
+      e.preventDefault();
+      const next = tabs[target];
       select(next);
       next.focus();
     });
