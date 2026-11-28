@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Example consumer: DM the author of a failed GitHub Actions run on Slack.
 
+Uses the OpenResolve Python client (`pip install openresolve`; it only depends on httpx).
+
 Inputs come from the GitHub Actions environment or CLI flags:
   GITHUB_ACTOR_ID, GITHUB_REPOSITORY, GITHUB_RUN_ID   (set by Actions)
   OPENRESOLVE_URL          resolve API base URL   (default http://localhost:8000)
@@ -19,18 +21,16 @@ import sys
 
 import httpx
 
+from openresolve import Client, OpenResolveError, Resolution
+
 PURPOSE = "ci-failure-notification"
 
 
-def resolve_author(api: str, token: str, actor_id: str) -> dict | None:
+def resolve_author(api: str, token: str, actor_id: str) -> Resolution | None:
     """Return the Slack identity for a GitHub user id, or None when not resolvable."""
-    resp = httpx.post(f"{api}/v1/resolve", timeout=5.0,
-                      headers={"Authorization": f"Bearer {token}"},
-                      json={"from": f"github:{actor_id}", "to": "slack", "purpose": PURPOSE})
-    if resp.status_code == 404:
-        return None
-    resp.raise_for_status()
-    return resp.json()
+    # One lookup per process, so there is nothing to cache; a long-running bot would keep one Client.
+    with Client(api, token=token, purpose=PURPOSE, timeout=5.0, cache=False) as client:
+        return client.resolve(f"github:{actor_id}", to="slack")
 
 
 def send(notify_url: str | None, message: dict) -> None:
@@ -41,7 +41,7 @@ def send(notify_url: str | None, message: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--actor-id", default=os.getenv("GITHUB_ACTOR_ID"))
     p.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY", "unknown/repo"))
     p.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID", "0"))
@@ -55,15 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     run_url = f"https://github.com/{args.repo}/actions/runs/{args.run_id}"
     text = f"CI failed in {args.repo}: {run_url}"
     try:
-        target = resolve_author(args.api.rstrip("/"), args.token, args.actor_id)
-    except httpx.HTTPError as exc:  # never fail the job because of the notifier
+        target = resolve_author(args.api, args.token, args.actor_id)
+    except OpenResolveError as exc:  # never fail the job because of the notifier
         print(f"resolve failed ({exc}); using fallback channel", file=sys.stderr)
         target = None
 
     if target:
-        # target["ref"] is slack:<team>:<user_id>; DM by immutable user id, not handle.
-        user_id = target["ref"].rsplit(":", 1)[-1]
-        message = {"type": "dm", "user": user_id, "text": text, "assurance": target["assurance"]}
+        # target.ref is slack:<team>:<user_id>; DM by the immutable user id, never the handle.
+        message = {"type": "dm", "user": target.external_id, "text": text, "assurance": str(target.assurance)}
     else:
         message = {"type": "channel", "channel": args.fallback_channel,
                    "text": f"{text} (author not linked to Slack)"}

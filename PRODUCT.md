@@ -1,29 +1,31 @@
 # OpenResolve — Product Brief
 
-> v0.3 · 2026-11-28 · Reworks the v0.1 "Identity Directory" design doc from a product angle. Product name: **OpenResolve** (chosen 2026-11-28).
+> v0.4 · 2026-11-28 · Reworks the v0.1 "Identity Directory" design doc from a product angle. Product name: **OpenResolve** (chosen 2026-11-28).
+> v0.4 repositions OpenResolve as a standard, general-purpose identity resolution API and SDK. The "for bots and AI agents" framing and the MCP-first wedge are dropped.
 
 ## 1. The problem, generalised
 
 Your case is narrow: CI fails on GitHub, and the Slack notifier can't find the person because the GitHub login/email doesn't match the company Slack email.
 
-The general version: **every bot, workflow and AI agent in a company hits the question "who is this person in the other tool?"** Some examples:
+The general version: **every script, service, workflow and internal tool in a company eventually hits the question "who is this person in the other tool?"** Some examples:
 
 - CI/CD failure → Slack DM to the commit author or PR owner
 - Dependabot/CVE alert on a repo → page the owner in Slack or PagerDuty
 - Jira ticket assigned from a GitHub issue → which Jira account?
 - On-call bot: "@alice in PagerDuty" → her GitHub handle for the hotfix PR review
-- AI agents (coding agents, triage agents) that need to ping a human and must not dump the whole staff list to do it
+- Internal tools and admin scripts: "open a ticket for the owner of this repo", "add the PR author to the incident channel"
+- Data and sync jobs that join activity across tools (GitHub commits, Jira tickets, Slack threads) per person
 
-Today each team solves it with a `users.yaml`, a Google Sheet, or by matching on email, which is often wrong. The file goes stale, nobody owns it, and offboarded people keep receiving alerts.
+Today each team solves it again with a `users.yaml`, a Google Sheet, or by matching on email, which is often wrong. The file goes stale, nobody owns it, and offboarded people keep receiving alerts.
 
 ## 2. Pros
 
 | Pro | Why it matters |
 |---|---|
 | **The pain is universal and repeated** | Every engineering org of 50+ people has this problem, and it shows up again for every new bot. |
-| **Small, sharp surface** | One question ("resolve X in tool A to tool B") with one API. Easy to explain and adopt. |
+| **Small, sharp surface** | One question ("resolve X in tool A to tool B") with one API call or one SDK method. Easy to explain and adopt. |
 | **Correctness is a real gap** | Email matching gives you misrouted alerts. Linking on immutable IDs with assurance levels is meaningfully better than the spreadsheet. |
-| **The AI agent wave makes it urgent** | Agents need people lookup with least privilege. "Scoped resolve, not list" is the right default and few tools offer it. |
+| **A standard beats N scripts** | Every new integration (CI, chatops, internal tools, automation of any kind) needs people lookup with least privilege. One shared, scoped resolver replaces a mapping per tool, and "scoped resolve, not list" is the right default that few tools offer. |
 | **Security is a feature** | Offboarding cascade, audit of every lookup, and anti-enumeration turn a liability (a hand-rolled mapping file full of PII) into a control. |
 | **Cheap to run** | Postgres plus one stateless service. No heavy infrastructure. |
 
@@ -46,27 +48,36 @@ Today each team solves it with a `users.yaml`, a Google Sheet, or by matching on
 | IdP / SCIM | Okta, Entra ID, Google Workspace, JumpCloud | Source of truth for who exists. Provision accounts into apps. | No real-time "GitHub ID → Slack ID" API for bots. App usernames are buried in assignment profiles. Not consumer-scoped. |
 | GitHub EMU / SAML | GitHub Enterprise Cloud | SAML external identities link GitHub to the IdP | Only the GitHub side. Enterprise-only. Many orgs aren't on EMU. |
 | Developer portals | Backstage catalog, Port, Cortex, OpsLevel | `User` entities with annotations (github login, slack id) | Mostly hand-maintained YAML or sync plugins that match on email. No assurance levels, no per-consumer scopes, broad read access. |
-| Incident/on-call tools | PagerDuty, incident.io, Rootly, FireHydrant | Internal user mapping for their own workflows | Locked inside one vendor, not reusable by your CI or agents. |
+| Incident/on-call tools | PagerDuty, incident.io, Rootly, FireHydrant | Internal user mapping for their own workflows | Locked inside one vendor, not reusable by your CI, bots or scripts. |
 | Identity governance (IGA) | ConductorOne, Lumos, Veza, Opal | Cross-app account correlation for access reviews | Built for auditors (batch, reports). Not a low-latency, purpose-scoped API for automation. |
 | DIY | `users.yaml`, Sheets, email matching | Free, quick | Stale, wrong on email mismatch, no offboarding, PII sprawl. |
 
 **Takeaway:** nobody owns *"a trustworthy, least-privilege people-resolution API for automation."* The pieces exist, but as side features inside bigger products.
 
-## 5. Recommended pivot and positioning
+## 5. Positioning
 
-**From:** "a people catalog / identity directory" (sounds like an IdP or Backstage competitor, and you lose that fight).
+**From:** "a people catalog / identity directory" (sounds like an IdP or Backstage competitor, and you lose that fight). Also not "identity resolution for bots and AI agents": that framed a general need as a niche.
 
-**To:** **"Identity resolution for bots and AI agents."** An open-source, self-hosted service that answers one question safely: *"who is this person in that tool?"*
+**To:** **"The standard identity resolution API and SDK."** An open-source, self-hosted service, plus a drop-in client library, that answers one question safely for any code: *"who is this person in that tool?"* Typical callers are developer tooling: CI and deploy notifications, chatops and on-call bots, internal tools, sync jobs and one-off scripts.
 
-1. **Position as infrastructure, not a directory.** Lead with the Resolve API, assurance levels and per-client scopes. The people table is an implementation detail, not the product.
-2. **Open source + self-host first.** This removes the security-review blocker (the data never leaves the customer). It also beats "just write a script" on correctness. Monetise later with a hosted version, SSO/SIEM/dual-approval in an enterprise tier, and support.
-3. **Agent-native as the wedge.** Ship an MCP tool (`resolve_identity`) with per-agent quotas. "Give your agents people lookup without giving them your directory" is a timely story that incumbents don't tell.
-4. **Integrate, don't compete.** Backstage plugin (feed linked identities into the catalog), GitHub Action (`resolve-author-to-slack`), Okta/Entra as sources. Be the layer underneath portals and incident tools.
+**Wedge: "drop-in SDK + one API call replaces your `users.yaml`."** `pip install openresolve`, then `client.resolve("github:12345", to="slack")`. The first integration takes minutes, and it is correct on day one (immutable ids, assurance levels, offboarding) where the YAML file is not. Every next tool that needs people lookup reuses the same service instead of growing its own mapping.
+
+1. **Position as infrastructure, not a directory.** Lead with the Resolve API, the SDK, assurance levels and per-client scopes. The people table is an implementation detail, not the product.
+2. **Developer experience is the product.** A typed SDK (sync and async, caching that honours `fresh_until`, retries on `429`, revocation-aware cache via `GET /v1/events`), a committed OpenAPI spec for other languages, and copy-paste examples. Adopting it must be easier than writing the script.
+3. **Open source + self-host first.** This removes the security-review blocker (the data never leaves the customer). It also beats "just write a script" on correctness. Monetise later with a hosted version, SSO/SIEM/dual-approval in an enterprise tier, and support.
+4. **Integrate, don't compete.** GitHub Action (`resolve-author-to-slack`), Backstage plugin (feed linked identities into the catalog), Okta/Entra/Google as sources. Be the layer underneath portals, incident tools and automation, whatever calls it (including AI assistants, as one more client with its own scope).
 5. **Make EMU a tailwind, not a threat.** When EMU/SAML exists, we auto-link at A3 and the product still adds Slack/Jira/PagerDuty plus scoped access, audit and revoke events.
+
+**Competitive framing, in one line each:**
+
+- **vs IdP / SCIM (Okta, Entra, Google):** they are the source of truth and we consume them. They don't give your code a scoped, real-time "GitHub id → Slack id" call.
+- **vs developer portals (Backstage, Port, Cortex):** portals show a catalog to humans, and their user mappings are mostly hand-kept or email-matched. We are the API underneath, and can feed their catalog.
+- **vs IGA (ConductorOne, Lumos, Veza):** they correlate accounts in batch for auditors. We answer per-call, low-latency, purpose-scoped lookups for code.
+- **vs DIY (`users.yaml`, Sheets, email matching):** same effort to adopt (one SDK call), but correct, offboarding-aware, audited, and shared across every tool instead of copied into each.
 
 **Ideal first customer:** a 100–2,000 person engineering org on Google Workspace or Okta, GitHub Team/Enterprise *without* EMU, Slack, and several in-house bots.
 
-**Kill criteria (re-evaluate after 8 weeks internal use):** under 70% of engineers linked at ≥ A2, or fewer than 2 internal consumers beyond the CI notifier. Either means it's a script, not a product.
+**Kill criteria (re-evaluate after 8 weeks internal use):** under 70% of engineers linked at ≥ A2, or fewer than 2 internal consumers beyond the CI notifier. Either means it's a script, not a product. A third signal: if new consumers keep writing raw HTTP instead of using the SDK, the SDK is not pulling its weight.
 
 ## 6. MVP scope (adjusted)
 
@@ -84,15 +95,19 @@ Changes from the v0.1 design doc are marked.
 - Conflict detection → freeze + conflict queue
 - Resolve API + batch, client scopes from `clients.yaml`, min assurance, per-client quotas, uniform 404
 - Deprovision cascade + **outbox events table** *(changed: replaces Pub/Sub; a publisher can drain it later)*
+- **Change feed `GET /v1/events`** *(added in v0.4)*: a read-only, refs-only view of the outbox (linked, revoked, deprovisioned) so consumers can invalidate caches early. Opt-in per client (`events: true`)
+- **Python SDK** *(added in v0.4, the wedge)*: `pip install openresolve`, sync and async clients, `fresh_until`-aware caching, retries, revocation sync. The server installs with `pip install "openresolve[server]"`
+- **Public OpenAPI spec** *(added in v0.4)*: only `/v1`, committed at `docs/openapi.json` and checked in CI; REST reference in `docs/api.md`
 - **Admin web UI** *(moved in from v2: needed to operate queues and to demo the product)*: people, identities with assurance, unmapped and conflict queues, audit log
 - **"Who resolved me" per person** *(moved in from v2: cheap and a strong trust story)*
 - Example consumer: CI notifier script + GitHub Action snippet
 
 ### Out (next)
 - Real OIDC workload-token verification (dev uses static bearer tokens per client behind the same interface)
+- Push delivery of events (webhooks or Pub/Sub) and event retention
+- SDKs or generated clients for other languages (TypeScript and Go first), from the committed OpenAPI spec
 - OPA/Cedar (MVP uses an in-process YAML policy with the same shape)
-- MCP tool for agents (first item for v0.3, the wedge)
-- Jira / PagerDuty / GitLab providers, Backstage plugin
+- Jira / PagerDuty / GitLab providers, Backstage plugin, GitHub Action
 - Dual approval, multi-tenant SaaS
 
 ## 7. Success metrics (unchanged, plus product signals)

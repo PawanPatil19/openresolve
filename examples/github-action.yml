@@ -27,5 +27,6 @@ jobs:
           # The server verifies it against GitHub's JWKS and maps `repository`/`sub` to a client id.
           # OPENRESOLVE_TOKEN=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
           #   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=openresolve" | jq -r .value)
-          pip install httpx
+          # Installs only the Python client (its sole dependency is httpx); `pip install openresolve` once published.
+          pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"
           python examples/ci_notifier.py --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"

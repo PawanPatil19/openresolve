@@ -93,12 +93,17 @@ def deprovision_person(db: Session, person_id: str, *, actor: str, reason: str |
     person.status = PersonStatus.deprovisioned
     why = reason or "deprovisioned"
     live = db.scalars(select(Identity).where(Identity.person_id == person_id, Identity.revoked_at.is_(None)))
-    revoked = [revoke_identity(db, i.identity_id, actor=actor, reason=f"deprovision: {why}").identity_id
+    revoked = [revoke_identity(db, i.identity_id, actor=actor, reason=f"deprovision: {why}")
                for i in list(live)]
     for s in db.scalars(select(Suggestion).where(Suggestion.person_id == person_id, Suggestion.status == "open")):
         s.status = "dismissed"
     audit.record_link_event(db, action="person_deprovisioned", actor=actor, person_id=person_id, reason=why)
-    audit.emit(db, "person.deprovisioned", {"person_id": person_id, "revoked_identity_ids": revoked})
+    audit.emit(db, "person.deprovisioned", {
+        "person_id": person_id,
+        "revoked_identity_ids": [i.identity_id for i in revoked],
+        # provider:tenant:external_id of every link this cascade revoked (served by GET /v1/events)
+        "revoked_refs": [f"{i.provider}:{i.tenant}:{i.external_id}" for i in revoked],
+    })
     return person
 
 

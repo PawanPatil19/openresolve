@@ -2,24 +2,80 @@
 
 [![CI](https://github.com/PawanPatil19/openresolve/actions/workflows/ci.yml/badge.svg)](https://github.com/PawanPatil19/openresolve/actions/workflows/ci.yml)
 
-**Identity resolution for bots and AI agents.** It answers one question safely: *"who is this person in that tool?"*
+**A standard identity resolution API and SDK.** OpenResolve answers one question, safely, for any code that
+needs it: *"who is this person in that tool?"*
 
-For example: CI fails for GitHub user `5000`, so which Slack user should get the DM? The answer comes from IdP-sourced people linked to their GitHub and Slack accounts on **immutable IDs**. Every link carries an **assurance level**, and the answer is served through a **purpose-scoped, quota-limited, audited** API.
+CI fails for GitHub user `12345`: which Slack user gets the DM? A ticket comes in from a Microsoft account:
+whose GitHub handle goes on the PR review? Instead of a hand-kept `users.yaml` or matching on email,
+you make one call:
 
-See [PRODUCT.md](PRODUCT.md) for the product analysis and positioning, and [CONTRACTS.md](CONTRACTS.md) for the module boundaries.
+```python
+client.resolve("github:12345", to="slack")   # -> slack:T0ACME:U0ALICE, assurance A3
+```
 
-## Quick start (SQLite, about 1 minute)
+Answers come from people sourced from your IdP (SCIM) and linked to their GitHub, Slack, Google and
+Microsoft accounts on **immutable ids**. Every link carries an **assurance level**, and every call is
+**purpose-scoped, quota-limited and audited**. Offboarding someone in the IdP revokes all their links,
+and a change feed tells your code to drop cached answers.
+
+It fits anywhere a script or service needs to route to a person: CI and deploy notifications, chatops and
+on-call bots, internal tools, sync jobs, one-off scripts.
+
+See [docs/api.md](docs/api.md) for the REST reference, [docs/python-sdk.md](docs/python-sdk.md) for the
+Python SDK, [PRODUCT.md](PRODUCT.md) for the product analysis and positioning, and
+[CONTRACTS.md](CONTRACTS.md) for the module boundaries.
+
+## Use it
+
+**From Python** (the SDK depends only on `httpx`):
 
 ```bash
-pip install -e ".[dev]"
+pip install openresolve
+# not on PyPI yet; until then:
+pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"
+```
+
+```python
+from openresolve import Client
+
+client = Client("https://openresolve.example.com", token="...", purpose="ci-failure-notification")
+person = client.resolve("github:12345", to="slack")   # Resolution, or None when there is no answer
+if person:
+    print(person.external_id, person.handle, person.assurance)
+```
+
+**Over HTTP**, from any language:
+
+```bash
+curl -s https://openresolve.example.com/v1/resolve \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"from":"github:12345","to":"slack","purpose":"ci-failure-notification"}'
+# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}
+```
+
+| Endpoint | What it does |
+|---|---|
+| `POST /v1/resolve` | One subject to the same person in another provider |
+| `POST /v1/resolve:batch` | Up to 50 subjects in one call |
+| `GET /v1/events` | Feed of link changes (`identity.linked`, `identity.revoked`, `person.deprovisioned`) for cache invalidation |
+
+Refs are `provider:tenant:external_id` (`github:acme:12345`) or the short form `provider:external_id`.
+The public OpenAPI spec is committed at [docs/openapi.json](docs/openapi.json); regenerate it with
+`python scripts/export_openapi.py`.
+
+## Run the server (SQLite, about 1 minute)
+
+```bash
+pip install "openresolve[server]"          # from a checkout: pip install -e ".[server,dev]"
 python -m openresolve.seed                 # demo company: 12 people, mock GitHub + Slack
 uvicorn openresolve.main:app --port 8000
 ```
 
 - Admin console: http://localhost:8000/admin (token: `dev-admin-token`)
-- API docs: http://localhost:8000/docs
+- Public API docs: http://localhost:8000/docs (only `/v1`; SCIM, admin and `/me` routes are internal and
+  left out of the spec)
 
-To resolve someone the way the CI notifier does:
+Resolve someone the way the example CI notifier does:
 
 ```bash
 curl -s localhost:8000/v1/resolve \
@@ -43,13 +99,16 @@ Tests: `python -m pytest -q`
 | Linking: A3 provider-asserted, A2 self-claim OAuth, A1 admin + justification, A0 suggestions only | `openresolve/services/linking.py`, `openresolve/api/selfservice.py` |
 | Conflicts: a second claim on an account freezes the link and goes to a queue | `openresolve/services/linking.py` |
 | Resolve API `/v1/resolve`, `/v1/resolve:batch` | `openresolve/api/resolve.py`, `openresolve/services/resolver.py` |
-| Client scopes, purposes, min assurance, quotas | `config/clients.yaml`, `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
+| Change feed `/v1/events` (read-only view of the outbox) | `openresolve/api/events.py` |
+| Python SDK (`from openresolve import Client`) | `openresolve/client/` |
+| Client scopes, purposes, min assurance, events access, quotas | `config/clients.yaml`, `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
 | Audit: `link_event`, `access_log`, outbox events, person notifications | `openresolve/services/audit.py` |
 | Admin console: people, identities, unmapped/conflict queues, audit | `openresolve/ui/` |
 
 ### Security properties
 
 - Not-found and not-permitted return the same `404 {"detail":"not_found"}`, so clients can't enumerate the directory.
+- The events feed carries account refs only: no person ids, names or emails.
 - A request may raise the client's assurance floor but never lower it.
 - Frozen, revoked, suspended and deprovisioned records are never resolvable.
 - Emails are stored only as a keyed HMAC (for matching) and encrypted ciphertext.
@@ -124,7 +183,7 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 | Mock providers loaded from `openresolve/providers/fixtures.json` (the default, `OPENRESOLVE_PROVIDER_MODE=mock`) | Live clients for GitHub, Slack, Google Workspace and Microsoft Entra are built in (see [Providers](#providers)). Still missing: minting the Google token from a service account inside the service, and webhook/event-driven sync instead of polling |
 | Dev login page and stub link pages when SSO / OAuth clients are unset (`OPENRESOLVE_DEV_MODE=1` only) | Real OIDC SSO + GitHub / Google / Microsoft OAuth, see [Person SSO and self-service linking](#person-sso-and-self-service-linking) |
 | Fernet with a dev key | KMS envelope encryption |
-| Outbox table | Drained to Pub/Sub or webhooks |
+| Outbox table, served as a poll feed (`GET /v1/events`) | Push to webhooks or Pub/Sub |
 | In-process quotas | Redis/Postgres for multiple replicas |
 | YAML policy | OPA/Cedar |
 
@@ -138,15 +197,19 @@ OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 - Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
 - The admin console uses one shared admin token. It has no admin SSO, no per-admin identity, no rate limit on login, and no dual approval for manual links.
 - PII encryption uses a local Fernet key. KMS envelope encryption is not wired.
-- 401 and 422 resolve requests are not written to `access_log`.
+- 401 and 422 requests (resolve and events) are not written to `access_log`.
 
 **Data correctness**
 - Slack emails are trusted as A3 on the assumption that Slack is provisioned from your IdP. Nothing verifies that.
 - Sync refuses to revoke when more than 20% of known accounts vanish in one run. A smaller but still wrong listing (e.g. a scoped delegated admin) can still revoke links.
 - GitHub Enterprise Server: sync works, but the self-service link flow still sends people to github.com.
 
+**API**
+- `GET /v1/events` is poll-only and reads the outbox table directly. There is no retention or pruning of old events yet, and event ids are increasing but not contiguous.
+- The public API is `v1` but still pre-1.0: fields may be added. Admin, SCIM and `/me` routes are internal and are not in the public spec.
+
 **Not built yet**
-- MCP tool for AI agents (the planned wedge), revoke events published from the outbox (Pub/Sub or webhooks), Jira / PagerDuty / GitLab providers, a Backstage plugin, OPA/Cedar policy, multi-tenant hosting.
+- Push delivery of events (webhooks or Pub/Sub), SDKs for languages other than Python, Jira / PagerDuty / GitLab providers, a Backstage plugin, OPA/Cedar policy, multi-tenant hosting.
 
 See [PRODUCT.md](PRODUCT.md) for the product reasoning.
 
