@@ -295,7 +295,17 @@ steps:
       <p>Configure the IdP with <code>OPENRESOLVE_OIDC_ISSUER</code>, <code>OPENRESOLVE_OIDC_CLIENT_ID</code> and <code>OPENRESOLVE_OIDC_CLIENT_SECRET</code>. <code>OPENRESOLVE_OIDC_SUBJECT_CLAIM</code> (default <code>sub</code>) names the claim that equals the SCIM <code>externalId</code>. Each link provider takes its own OAuth client ID and secret, for example <code>OPENRESOLVE_GITHUB_OAUTH_CLIENT_ID</code>. The <a href="https://github.com/PawanPatil19/openresolve#person-sso-and-self-service-linking">README</a> has the full setup for Okta, Entra, Google and GitHub.</p>
 
       <h2 id="admin">Admin console</h2>
-      <p>The console at <code>/admin</code> shows people and their identities, the unmapped and conflict queues, and the audit log of link events and lookups. Admins can create A1 links with a justification and resolve conflicts. In this MVP it signs in with the shared <code>OPENRESOLVE_ADMIN_TOKEN</code>.</p>
+      <p>The console at <code>/admin</code> shows people and their identities, the unmapped and conflict queues, and the audit log of link events and lookups. Admins can create A1 links with a justification and resolve conflicts.</p>
+      <p>Admins sign in with the same OIDC IdP as person SSO. Register <code>{BASE_URL}/admin/callback</code> as a second redirect URI. Then say who is an admin:</p>
+      <ul>
+        <li><code>OPENRESOLVE_ADMIN_GROUP</code>: a group name. It must appear in the ID-token claim named by <code>OPENRESOLVE_ADMIN_GROUPS_CLAIM</code> (default <code>groups</code>).</li>
+        <li><code>OPENRESOLVE_ADMINS</code>: a comma-separated allowlist. An entry with <code>@</code> matches the email only when the IdP marks it verified (<code>email_verified</code>). Any other entry matches the IdP <code>sub</code> claim.</li>
+      </ul>
+      <p>With a multi-tenant Entra issuer (<code>/common</code> or <code>/organizations</code>), group and email matches count only for tenants listed in <code>OPENRESOLVE_ADMIN_TENANTS</code>. Anyone can make a same-named group in their own tenant. Without it, only <code>sub</code> entries work.</p>
+      <p>Changing any SSO or admin-access setting ends every SSO admin session, and so does turning SSO off. Group membership in the IdP is checked only at sign-in.</p>
+      <p>Set one or both. With neither, admin sign-in returns <code>503</code>. Each admin's actions are audited as <code>admin:&lt;verified email&gt;</code>, or <code>admin:&lt;sub&gt;</code> when the token has no verified email. The console shows who is signed in.</p>
+      <p>The shared <code>OPENRESOLVE_ADMIN_TOKEN</code> is a break-glass and automation path. It works as a bearer token for <code>/admin/api/*</code>, and those calls are audited as <code>admin:token</code>. Pasting the token into the console works only in dev mode, or when <code>OPENRESOLVE_ADMIN_TOKEN_LOGIN=1</code>. Rotating the token ends every token session.</p>
+      <p>Failed token attempts, in the console or as an API bearer, are counted per client IP. After 10 failures in 5 minutes, further wrong tokens get <code>429</code> with <code>Retry-After</code>. A valid token always gets through, so the break-glass path cannot be locked out. Failures are stored in the database, so the limit holds across replicas. Behind a proxy, run uvicorn with <code>--proxy-headers</code> so it sees the real client IP.</p>
 
       <h2 id="deploy">Deployment</h2>
       <p>OpenResolve is one stateless FastAPI service plus a database. Use the included <code>Dockerfile</code> and Postgres through <code>OPENRESOLVE_DATABASE_URL</code>.</p>
@@ -307,7 +317,12 @@ steps:
           <tr><td><code>OPENRESOLVE_HMAC_KEY</code></td><td>Key for the email HMAC used for matching.</td></tr>
           <tr><td><code>OPENRESOLVE_FERNET_KEY</code></td><td>Key that encrypts stored emails.</td></tr>
           <tr><td><code>OPENRESOLVE_SCIM_TOKEN</code></td><td>Bearer token your IdP uses for SCIM.</td></tr>
-          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN</code></td><td>Admin console sign-in token.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN</code></td><td>Break-glass bearer token for <code>/admin/api/*</code> (audited as <code>admin:token</code>). Outside dev mode it must be at least 32 characters, like <code>OPENRESOLVE_SCIM_TOKEN</code>.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_GROUP</code></td><td>IdP group whose members may use the admin console.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_GROUPS_CLAIM</code></td><td>ID-token claim that lists groups. Default <code>groups</code>.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMINS</code></td><td>Comma-separated admin allowlist: IdP <code>sub</code> values or verified emails.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TENANTS</code></td><td>Multi-tenant Entra issuer only: tenant ids whose group claims and emails count for admin access.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN_LOGIN</code></td><td>Set to <code>1</code> to allow pasting the admin token into the console outside dev mode. Off by default.</td></tr>
           <tr><td><code>OPENRESOLVE_BASE_URL</code></td><td>Public URL, used for OAuth redirects.</td></tr>
         </tbody>
       </table></div>
@@ -330,7 +345,8 @@ steps:
       <ul>
         <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
-        <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
+        <li>Admin group membership in the IdP is checked only at sign-in. Someone removed from the group keeps access until the 8-hour session ends. There is no dual approval for manual links.</li>
+        <li>The failed-token limit does not stop token guessing by itself, because a valid token always works. Use a long random admin token.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>
         <li>The change feed is poll-only, with no retention or pruning of old events yet. A client that does not poll it may serve a cached answer for up to 15 minutes after a link is revoked.</li>
         <li>The public API is <code>v1</code> but still pre-1.0: fields may be added.</li>

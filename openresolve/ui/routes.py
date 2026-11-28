@@ -1,8 +1,17 @@
 """Server-rendered admin console (Jinja2). Reads via ORM, mutates via openresolve.services.*.
 
-Auth: the admin enters ``settings.admin_token`` at /admin/login and gets an HMAC-signed,
-HttpOnly, SameSite=Strict session cookie. Every POST form carries a CSRF token derived from the
-session nonce. Mutations go through the service layer (imported lazily), then we commit.
+Auth: admins sign in with the organisation's OIDC IdP (``/admin/login`` -> IdP -> ``/admin/callback``),
+the same IdP as person SSO but with its own flow cookie, state, nonce and PKCE verifier. Only people in
+``settings.admin_group`` (read from the ``settings.admin_groups_claim`` ID-token claim) or listed in
+``settings.admins`` (IdP ``sub`` values, or emails the IdP marks verified) get in. Each admin's actions
+are audited as ``admin:<email or sub>``.
+
+The shared ``settings.admin_token`` can still be pasted at ``/admin/login``, but only in dev mode or with
+``settings.admin_token_login`` set; those sessions act as ``admin:token`` and die when the token rotates.
+Failed token pastes are rate-limited per client IP (shared with ``/admin/api`` bearer failures).
+
+The session is an HMAC-signed, HttpOnly, SameSite=Strict cookie. Every POST form carries a CSRF token
+derived from the session nonce. Mutations go through the service layer (imported lazily), then we commit.
 """
 from __future__ import annotations
 
@@ -25,6 +34,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from openresolve.auth import oidc
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import (
@@ -42,12 +52,16 @@ from openresolve.models import (
 )
 
 HERE = Path(__file__).resolve().parent
-ACTOR = "admin:console"
+TOKEN_ACTOR = "admin:token"
 PROVIDERS = ("github", "slack")
 PAGE_SIZE = 50
 SESSION_COOKIE = "openresolve_admin"
 FLASH_COOKIE = "openresolve_flash"
 SESSION_TTL = 8 * 3600
+# OIDC round-trip for admin sign-in. SameSite=Lax because the IdP redirect back is a cross-site GET.
+LOGIN_FLOW_COOKIE = "openresolve_admin_login"
+LOGIN_FLOW_PATH = "/admin/callback"
+FLOW_TTL = 600
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 templates = Jinja2Templates(directory=str(HERE / "templates"))
@@ -96,11 +110,43 @@ def _token_fp() -> str:
     return _mac("token-fp", settings.admin_token)
 
 
+def token_login_enabled() -> bool:
+    """The HTML token-paste login: dev mode, or explicitly enabled. Production consoles use SSO."""
+    return settings.dev_mode or settings.admin_token_login
+
+
+def sso_configured() -> bool:
+    return bool(settings.oidc_issuer and settings.oidc_client_id)
+
+
+def admin_rules_configured() -> bool:
+    return bool(settings.admin_group or settings.admins)
+
+
+def _rules_fp() -> str:
+    """Fingerprint of the SSO and admin-access settings. Changing any of them (removing someone from
+    OPENRESOLVE_ADMINS, renaming the group, another IdP) ends every SSO admin session."""
+    rules = [settings.oidc_issuer, settings.oidc_client_id, settings.admin_group, settings.admin_groups_claim,
+             sorted(settings.admins), sorted(settings.admin_tenants)]
+    return _mac("admin-rules", json.dumps(rules, separators=(",", ":")))
+
+
+def session_valid(sess: dict) -> bool:
+    """Re-checked on every request: token sessions need the same token and token login on; SSO sessions
+    need SSO and admin rules still configured, and unchanged."""
+    if sess.get("kind") == "token":
+        return token_login_enabled() and hmac.compare_digest(str(sess.get("tfp", "")), _token_fp())
+    if sess.get("kind") == "sso":
+        return (sso_configured() and admin_rules_configured()
+                and hmac.compare_digest(str(sess.get("afp", "")), _rules_fp()))
+    return False
+
+
 def current_session(request: Request) -> dict | None:
     sess = unsign("session", request.cookies.get(SESSION_COOKIE))
-    if sess is None or not hmac.compare_digest(str(sess.get("tfp", "")), _token_fp()):
+    if sess is None or not isinstance(sess.get("nonce"), str) or not isinstance(sess.get("actor"), str):
         return None
-    return sess
+    return sess if session_valid(sess) else None
 
 
 def require_admin(request: Request) -> dict:
@@ -177,6 +223,7 @@ def render(request: Request, db: Session, name: str, ctx: dict | None = None, st
     context = {
         "csrf": csrf_token(sess) if sess else "",
         "authed": sess is not None,
+        "admin_name": sess.get("name", "") if sess else "",
         "flash": flash,
         "nav_counts": _nav_counts(db) if sess else {},
         "path": request.url.path,
@@ -289,30 +336,196 @@ def _people_by_id(db: Session, ids) -> dict[str, Person]:
 
 
 # --------------------------------------------------------------------------- login
+def _secure(request: Request) -> bool:
+    return request.url.scheme == "https" or settings.base_url.startswith("https://")
+
+
+def _issue_session(resp: Response, request: Request, *, kind: str, actor: str, name: str) -> None:
+    payload = {"kind": kind, "actor": actor[:128], "name": name[:200], "nonce": secrets.token_urlsafe(16)}
+    if kind == "token":
+        payload["tfp"] = _token_fp()
+    else:
+        payload["afp"] = _rules_fp()
+    resp.set_cookie(SESSION_COOKIE, sign("session", payload, SESSION_TTL), max_age=SESSION_TTL, httponly=True,
+                    samesite="strict", path="/admin", secure=_secure(request))
+
+
+def message(request: Request, db: Session, title: str, text: str, status: int, *,
+            action: tuple[str, str] | None = None, refresh: str | None = None) -> HTMLResponse:
+    return render(request, db, "message.html", {"title": title, "text": text, "action": action,
+                                                "refresh": refresh}, status=status)
+
+
+def _login_provider(http) -> oidc.OIDCProvider:
+    return oidc.preset("generic", issuer=settings.oidc_issuer, client_id=settings.oidc_client_id,
+                       client_secret=settings.oidc_client_secret, redirect_uri=f"{settings.base_url}/admin/callback",
+                       http=http, scopes=settings.oidc_scopes, allowed_tenants=tuple(settings.oidc_allowed_tenants))
+
+
+def _verified_email(claims: dict) -> str | None:
+    email, verified = claims.get("email"), claims.get("email_verified")
+    # Some IdPs send email_verified as the string "true".
+    if verified is True or (isinstance(verified, str) and verified.strip().lower() == "true"):
+        if isinstance(email, str) and "@" in email:
+            return email.strip().lower()
+    return None
+
+
+MULTI_TENANT_SEGMENTS = ("common", "organizations", "consumers")
+
+
+def multi_tenant_issuer(http) -> bool:
+    """True for an Entra issuer shared by many tenants (``/common``, ``/organizations``, ``{tenantid}``)."""
+    path = [p.lower() for p in settings.oidc_issuer.rstrip("/").split("/")]
+    if any(seg in path for seg in MULTI_TENANT_SEGMENTS):
+        return True
+    try:
+        return "{tenantid}" in _login_provider(http).metadata()["issuer"]
+    except oidc.OIDCError:
+        return True  # cannot tell: be strict
+
+
+def is_admin(claims: dict, *, multi_tenant: bool = False) -> bool:
+    """In ``admin_group`` (via ``admin_groups_claim``), or ``sub`` / verified email listed in ``admins``.
+
+    With a multi-tenant issuer, group and email matches count only for a ``tid`` in ``admin_tenants``:
+    anyone can make a same-named group, or an account with any email, in their own tenant.
+    """
+    tid = claims.get("tid")
+    tenant_ok = not multi_tenant or (isinstance(tid, str) and tid.lower() in settings.admin_tenants)
+    if settings.admin_group and tenant_ok:
+        groups = claims.get(settings.admin_groups_claim)
+        if isinstance(groups, str):
+            groups = [groups]
+        if isinstance(groups, list) and any(isinstance(g, str) and g == settings.admin_group for g in groups):
+            return True
+    sub, email = claims.get("sub"), _verified_email(claims)
+    for entry in settings.admins:
+        if "@" in entry:
+            if tenant_ok and email is not None and entry.lower() == email:
+                return True
+        elif isinstance(sub, str) and entry == sub:
+            return True
+    return False
+
+
+def flow_cookie_name(state: str) -> str:
+    """One flow cookie per sign-in attempt, so a second tab does not break the first."""
+    return f"{LOGIN_FLOW_COOKIE}_{hashlib.sha256(state.encode()).hexdigest()[:16]}"
+
+
+def admin_identity(claims: dict) -> tuple[str, str]:
+    """(audit actor, display name). The actor uses the verified email when there is one, else ``sub``."""
+    who = _verified_email(claims) or str(claims.get("sub", ""))
+    name = next((v for k in ("name", "preferred_username") if isinstance(v := claims.get(k), str) and v), who)
+    return f"admin:{who}", name
+
+
+def _sso_unavailable(request: Request, db: Session) -> HTMLResponse | None:
+    if not sso_configured():
+        return message(request, db, "Admin sign-in not configured",
+                       "Single sign-on for the admin console is not configured. Set OPENRESOLVE_OIDC_ISSUER and "
+                       "OPENRESOLVE_OIDC_CLIENT_ID.", 503)
+    if not admin_rules_configured():
+        return message(request, db, "Admin sign-in not configured",
+                       "No one is allowed to sign in as an admin. Set OPENRESOLVE_ADMIN_GROUP or "
+                       "OPENRESOLVE_ADMINS.", 503)
+    return None
+
+
+def _start_sso(request: Request, db: Session, nxt: str, http) -> Response:
+    if (refused := _sso_unavailable(request, db)) is not None:
+        return refused
+    verifier, challenge = oidc.pkce_pair()
+    state, nonce = secrets.token_urlsafe(24), oidc.new_nonce()
+    try:
+        url = _login_provider(http).authorization_url(state=state, nonce=nonce, code_challenge=challenge)
+    except oidc.OIDCError:
+        return message(request, db, "Sign-in unavailable", "The identity provider could not be reached. "
+                       "Try again later.", 502)
+    resp = RedirectResponse(url, status_code=303)
+    resp.set_cookie(flow_cookie_name(state), sign("admin-login", {"s": state, "n": nonce, "v": verifier, "next": nxt},
+                                            FLOW_TTL),
+                    max_age=FLOW_TTL, httponly=True, samesite="lax", path=LOGIN_FLOW_PATH, secure=_secure(request))
+    _harden(resp)
+    return resp
+
+
 @router.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = "/admin", db: Session = Depends(get_db)):
+def login_form(request: Request, next: str = "/admin", sso: int = 0, db: Session = Depends(get_db),
+               http=Depends(oidc.http_client)):
+    nxt = _safe_next(next)
     if current_session(request):
-        return redirect(_safe_next(next))
-    return render(request, db, "login.html", {"next": _safe_next(next)})
+        return redirect(nxt)
+    if sso or not token_login_enabled():
+        return _start_sso(request, db, nxt, http)
+    return render(request, db, "login.html", {"next": nxt, "sso": sso_configured()})
+
+
+@router.get("/callback")
+def sso_callback(request: Request, state: str = "", code: str = "", error: str = "",
+                 db: Session = Depends(get_db), http=Depends(oidc.http_client)):
+    if not sso_configured():
+        raise HTTPException(status_code=404)
+    if (refused := _sso_unavailable(request, db)) is not None:
+        return refused
+    again = ("/admin/login?sso=1", "Sign in again")
+    if error:
+        return message(request, db, "Sign-in cancelled", "The identity provider did not sign you in.", 400,
+                       action=again)
+    flow = unsign("admin-login", request.cookies.get(flow_cookie_name(state))) if state else None
+    from openresolve.auth.session import used_flows
+    if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
+            or not used_flows.consume("admin-login:" + state, flow["exp"])):
+        return message(request, db, "Sign-in expired", "This sign-in link is invalid, expired or was already used.",
+                       400, action=again)
+    if not code:
+        return message(request, db, "Sign-in failed", "The identity provider returned no authorization code.", 400,
+                       action=again)
+    try:
+        claims = _login_provider(http).login(code, code_verifier=flow["v"], nonce=flow["n"])
+    except oidc.OIDCError:
+        return message(request, db, "Sign-in failed", "We could not verify your sign-in. Try again.", 400,
+                       action=again)
+    if not is_admin(claims, multi_tenant=multi_tenant_issuer(http)):
+        return message(request, db, "Not an admin", "You signed in, but your account is not allowed to use the "
+                       "admin console. Ask an administrator to add you to the admin group.", 403)
+    actor, name = admin_identity(claims)
+    nxt = _safe_next(flow.get("next"))
+    # The session cookie is SameSite=Strict, so a redirect chain that started at the IdP would not send it.
+    # A same-site page that moves on by itself does.
+    resp = message(request, db, "Signed in", f"Signed in as {name}.", 200, action=(nxt, "Continue"), refresh=nxt)
+    _issue_session(resp, request, kind="sso", actor=actor, name=name)
+    resp.delete_cookie(flow_cookie_name(state), path=LOGIN_FLOW_PATH)
+    return resp
 
 
 @router.post("/login")
 def login(request: Request, token: str = Form(""), next: str = Form("/admin"), db: Session = Depends(get_db)):
+    if not token_login_enabled():
+        raise HTTPException(status_code=404)
+    from openresolve.services.shared_state import client_ip, record_login_failure
+    ctx = {"next": _safe_next(next), "sso": sso_configured()}
+    # A valid token always gets in. Only failures are counted, and only failures over the budget get 429.
     if not token or not hmac.compare_digest(token.encode(), settings.admin_token.encode()):
-        return render(request, db, "login.html", {"next": _safe_next(next), "error": "That token is not valid."},
-                      status=401)
+        if wait := record_login_failure(db, client_ip(request)):
+            page = render(request, db, "login.html",
+                          {**ctx, "error": "Too many failed attempts. Try again later."}, status=429)
+            page.headers["Retry-After"] = str(wait)
+            return page
+        return render(request, db, "login.html", {**ctx, "error": "That token is not valid."}, status=401)
     resp = redirect(_safe_next(next))
-    resp.set_cookie(SESSION_COOKIE, sign("session", {"sub": "admin", "nonce": secrets.token_urlsafe(16),
-                                                      "tfp": _token_fp()}, SESSION_TTL),
-                    max_age=SESSION_TTL, httponly=True, samesite="strict", path="/admin",
-                    secure=request.url.scheme == "https")
+    _issue_session(resp, request, kind="token", actor=TOKEN_ACTOR, name="admin token")
     return resp
 
 
 @router.post("/logout")
-def logout(csrf: str = Form(""), sess: dict = Depends(require_admin)):
+def logout(request: Request, csrf: str = Form(""), db: Session = Depends(get_db),
+           sess: dict = Depends(require_admin)):
     check_csrf(sess, csrf)
-    resp = redirect("/admin/login")
+    request.state.admin_session = None
+    resp = message(request, db, "Signed out", "You are signed out of the admin console.", 200,
+                   action=("/admin/login?sso=1" if sso_configured() else "/admin/login", "Sign in again"))
     resp.delete_cookie(SESSION_COOKIE, path="/admin")
     return resp
 
@@ -480,7 +693,7 @@ def revoke(person_id: str, identity_id: str, reason: str = Form(""), csrf: str =
 
     def call():
         from openresolve.services.linking import revoke_identity
-        return revoke_identity(db, identity_id, actor=ACTOR, reason=reason.strip())
+        return revoke_identity(db, identity_id, actor=sess["actor"], reason=reason.strip())
 
     return mutate(db, call, back=back, ok="Link revoked. The person will be notified.")[0]
 
@@ -503,7 +716,7 @@ def manual_link(person_id: str, provider: str = Form(""), tenant: str = Form("")
         from openresolve.services.linking import link_identity
         return link_identity(db, person_id=person_id, provider=provider, tenant=tenant,
                              external_id=external_id.strip(), handle=handle.strip() or None,
-                             method=LinkMethod.admin_manual, actor=ACTOR, reason=justification.strip())
+                             method=LinkMethod.admin_manual, actor=sess["actor"], reason=justification.strip())
 
     return mutate(db, call, back=back,
                   ok=lambda r: _result_msg(r, "Manual A1 link added. The person will be notified."))[0]
@@ -529,7 +742,7 @@ def deprovision(person_id: str, reason: str = Form(""), confirm: str = Form(""),
 
     def call():
         from openresolve.services.lifecycle import deprovision_person
-        return deprovision_person(db, person_id, actor=ACTOR, reason=reason.strip())
+        return deprovision_person(db, person_id, actor=sess["actor"], reason=reason.strip())
 
     return mutate(db, call, back=f"/admin/people/{person_id}",
                   ok="Person deprovisioned. All links were revoked.")[0]
@@ -571,7 +784,7 @@ def accept(suggestion_id: int, reason: str = Form(""), csrf: str = Form(""),
 
     def call():
         from openresolve.services.linking import accept_suggestion
-        return accept_suggestion(db, suggestion_id, actor=ACTOR, reason=reason.strip())
+        return accept_suggestion(db, suggestion_id, actor=sess["actor"], reason=reason.strip())
 
     return mutate(db, call, back=back,
                   ok=lambda r: _result_msg(r, "Suggestion accepted as an A1 admin link. "
@@ -585,7 +798,7 @@ def dismiss(suggestion_id: int, reason: str = Form(""), csrf: str = Form(""),
 
     def call():
         from openresolve.services.linking import dismiss_suggestion
-        return dismiss_suggestion(db, suggestion_id, actor=ACTOR, reason=reason.strip() or None)
+        return dismiss_suggestion(db, suggestion_id, actor=sess["actor"], reason=reason.strip() or None)
 
     return mutate(db, call, back="/admin/queues/unmapped", ok="Suggestion dismissed.")[0]
 
@@ -622,7 +835,7 @@ def resolve_conflict_view(conflict_id: int, decision: str = Form(""), reason: st
 
     def call():
         from openresolve.services.linking import resolve_conflict
-        return resolve_conflict(db, conflict_id, decision=decision, actor=ACTOR, reason=reason.strip())
+        return resolve_conflict(db, conflict_id, decision=decision, actor=sess["actor"], reason=reason.strip())
 
     return mutate(db, call, back=back, ok=f"Conflict #{conflict_id} resolved: {DECISIONS[decision].lower()}.")[0]
 

@@ -46,14 +46,18 @@ An attacker with a client's token can resolve people within that client's scope.
 
 ### Compromised admin
 
-An attacker with the admin token can create A1 links, settle conflicts and read the console.
+An attacker with admin access (an admin's SSO session or the break-glass token) can create A1 links,
+settle conflicts and read the console.
 
-- **In place:** A1 links need a written justification. Every link change is in `link_event`. The person
-  is notified through a `person.notify` outbox event. A1 links can be filtered out by clients that set
-  `min_assurance: A2` or higher. Rotating the admin token ends all admin sessions.
-- **Gap:** one shared admin token. There is no admin SSO, no per-admin identity in the log (it says
-  `admin:console`), no rate limit on login and no dual approval. Nothing delivers `person.notify` yet, so
-  the person does not actually get a message.
+- **In place:** A1 links need a written justification. Every link change is in `link_event`, under the
+  acting admin (`admin:<email or subject>`, or `admin:token` for the break-glass token). The console signs
+  in with the IdP and only admits `OPENRESOLVE_ADMINS` entries or `OPENRESOLVE_ADMIN_GROUP` members (with a
+  tenant check for multi-tenant Entra). Changing the admin rules ends SSO admin sessions. Failed token
+  attempts are rate-limited per IP, and the token must be at least 32 characters. The person is notified
+  through a `person.notify` outbox event. Clients can filter out A1 links with `min_assurance: A2`.
+- **Gap:** group membership is only checked at sign-in, so a removed admin keeps access until the session
+  ends (8 hours) unless the admin rules change. There is no dual approval for manual links. Nothing
+  delivers `person.notify` yet, so the person does not actually get a message.
 
 ### Malicious self-claim
 

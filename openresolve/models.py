@@ -185,3 +185,17 @@ class OutboxEvent(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuthFailure(Base):
+    """One failed admin token attempt. Counted per client IP over a short window to rate-limit guessing.
+
+    Kept in the database so every replica sees the same count. Old rows are pruned on write.
+    """
+    __tablename__ = "auth_failure"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(32))  # "admin"
+    ip: Mapped[str] = mapped_column(String(64))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (Index("ix_auth_failure_scope_ip_at", "scope", "ip", "occurred_at"),)

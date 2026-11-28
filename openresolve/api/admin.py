@@ -1,8 +1,13 @@
-"""Admin JSON API: people, links, queues, conflicts, suggestions, sync, audit."""
+"""Admin JSON API: people, links, queues, conflicts, suggestions, sync, audit.
+
+Auth: ``Authorization: Bearer <OPENRESOLVE_ADMIN_TOKEN>``. This is the break-glass and automation path;
+people use the console at ``/admin`` with SSO. Actions are recorded with actor ``admin:token``.
+Failed bearer attempts count toward the per-IP admin failure limit (429 once used up).
+"""
 import hmac
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -22,14 +27,26 @@ from openresolve.models import (
 )
 from openresolve.services import lifecycle, linking, sync
 from openresolve.services.linking import LinkError
+from openresolve.services.shared_state import client_ip, record_login_failure
 
-ADMIN_ACTOR = "admin:console"
+TOKEN_ACTOR = "admin:token"
 
 
-def require_admin(authorization: str | None = Header(default=None)) -> None:
+def require_admin(request: Request, authorization: str | None = Header(default=None),
+                  db: Session = Depends(get_db)) -> str:
+    """Check the admin bearer token and return the audit actor.
+
+    A valid token always gets through, so nobody can lock out the break-glass path. Only failures are
+    counted per client IP, and only failures over the budget get 429.
+    """
     expected = f"Bearer {settings.admin_token}"
-    if not authorization or not hmac.compare_digest(authorization.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="invalid admin token")
+    if authorization and hmac.compare_digest(authorization.encode(), expected.encode()):
+        return TOKEN_ACTOR
+    wait = record_login_failure(db, client_ip(request))
+    if wait:
+        raise HTTPException(status_code=429, detail="too many failed admin attempts",
+                            headers={"Retry-After": str(wait)})
+    raise HTTPException(status_code=401, detail="invalid admin token")
 
 
 router = APIRouter(prefix="/admin/api", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -166,12 +183,12 @@ def get_person(person_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/people/{person_id}/links")
-def admin_link(person_id: str, body: LinkIn, db: Session = Depends(get_db)):
+def admin_link(person_id: str, body: LinkIn, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
     _person_or_404(db, person_id)
     try:
         result = linking.link_identity(db, person_id=person_id, provider=body.provider,
                                        tenant=_tenant_for(body.provider, body.tenant), external_id=body.external_id,
-                                       handle=body.handle, method=LinkMethod.admin_manual, actor=ADMIN_ACTOR,
+                                       handle=body.handle, method=LinkMethod.admin_manual, actor=actor,
                                        reason=body.reason)
     except LinkError as e:
         raise _bad(e) from e
@@ -180,22 +197,23 @@ def admin_link(person_id: str, body: LinkIn, db: Session = Depends(get_db)):
 
 
 @router.post("/people/{person_id}/deprovision")
-def admin_deprovision(person_id: str, body: ReasonIn, db: Session = Depends(get_db)):
+def admin_deprovision(person_id: str, body: ReasonIn, db: Session = Depends(get_db),
+                      actor: str = Depends(require_admin)):
     _person_or_404(db, person_id)
     if not (body.reason or "").strip():
         raise HTTPException(status_code=400, detail="reason required")
-    p = lifecycle.deprovision_person(db, person_id, actor=ADMIN_ACTOR, reason=body.reason)
+    p = lifecycle.deprovision_person(db, person_id, actor=actor, reason=body.reason)
     db.commit()
     return person_out(p)
 
 
 @router.post("/identities/{identity_id}/revoke")
-def admin_revoke(identity_id: str, body: ReasonIn, db: Session = Depends(get_db)):
+def admin_revoke(identity_id: str, body: ReasonIn, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
     if db.get(Identity, identity_id) is None:
         raise HTTPException(status_code=404, detail="identity not found")
     if not (body.reason or "").strip():
         raise HTTPException(status_code=400, detail="reason required")
-    ident = linking.revoke_identity(db, identity_id, actor=ADMIN_ACTOR, reason=body.reason)
+    ident = linking.revoke_identity(db, identity_id, actor=actor, reason=body.reason)
     db.commit()
     return identity_out(ident)
 
@@ -220,11 +238,12 @@ def queue_conflicts(status: str = "open", db: Session = Depends(get_db)):
 
 
 @router.post("/conflicts/{conflict_id}/resolve")
-def resolve_conflict(conflict_id: int, body: ResolveConflictIn, db: Session = Depends(get_db)):
+def resolve_conflict(conflict_id: int, body: ResolveConflictIn, db: Session = Depends(get_db),
+                     actor: str = Depends(require_admin)):
     if db.get(Conflict, conflict_id) is None:
         raise HTTPException(status_code=404, detail="conflict not found")
     try:
-        c = linking.resolve_conflict(db, conflict_id, decision=body.decision, actor=ADMIN_ACTOR, reason=body.reason)
+        c = linking.resolve_conflict(db, conflict_id, decision=body.decision, actor=actor, reason=body.reason)
     except LinkError as e:
         raise _bad(e) from e
     db.commit()
@@ -242,11 +261,12 @@ def list_suggestions(status: str = "open", db: Session = Depends(get_db)):
 
 
 @router.post("/suggestions/{suggestion_id}/accept")
-def accept_suggestion(suggestion_id: int, body: ReasonIn, db: Session = Depends(get_db)):
+def accept_suggestion(suggestion_id: int, body: ReasonIn, db: Session = Depends(get_db),
+                      actor: str = Depends(require_admin)):
     if db.get(Suggestion, suggestion_id) is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
     try:
-        result = linking.accept_suggestion(db, suggestion_id, actor=ADMIN_ACTOR, reason=body.reason or "")
+        result = linking.accept_suggestion(db, suggestion_id, actor=actor, reason=body.reason or "")
     except LinkError as e:
         raise _bad(e) from e
     db.commit()
@@ -254,10 +274,11 @@ def accept_suggestion(suggestion_id: int, body: ReasonIn, db: Session = Depends(
 
 
 @router.post("/suggestions/{suggestion_id}/dismiss")
-def dismiss_suggestion(suggestion_id: int, body: ReasonIn | None = None, db: Session = Depends(get_db)):
+def dismiss_suggestion(suggestion_id: int, body: ReasonIn | None = None, db: Session = Depends(get_db),
+                       actor: str = Depends(require_admin)):
     if db.get(Suggestion, suggestion_id) is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
-    s = linking.dismiss_suggestion(db, suggestion_id, actor=ADMIN_ACTOR, reason=body.reason if body else None)
+    s = linking.dismiss_suggestion(db, suggestion_id, actor=actor, reason=body.reason if body else None)
     db.commit()
     return suggestion_out(s)
 

@@ -136,7 +136,7 @@ def test_login_next_open_redirect_blocked(ui):
 def test_logout(authed):
     csrf = csrf_of(authed.get("/admin").text)
     r = authed.post("/admin/logout", data={"csrf": csrf}, follow_redirects=False)
-    assert r.status_code == 303
+    assert r.status_code == 200 and "Signed out" in r.text
     assert authed.get("/admin", follow_redirects=False).status_code == 303
 
 
@@ -297,7 +297,7 @@ def test_manual_link_via_ui(authed, seed, db):
     db.expire_all()
     ident = db.query(Identity).filter_by(person_id=pid, provider="slack").one()
     assert ident.assurance == Assurance.A1 and ident.tenant == "T0ACME"
-    assert db.query(LinkEvent).filter_by(person_id=pid, actor="admin:console").count() >= 1
+    assert db.query(LinkEvent).filter_by(person_id=pid, actor="admin:token").count() >= 1
 
 
 def test_manual_link_requires_justification(authed, seed, db):
