@@ -60,7 +60,8 @@ A person links an account that is not theirs, to receive someone else's messages
 - **In place:** a self-claim needs SSO sign-in and OAuth control of the account, so it gives only A2.
   If the account is already linked to someone else, the link is frozen and goes to the conflict queue.
   Frozen links never resolve. A Slack email match is only an A0 suggestion unless the operator says Slack
-  is provisioned from the IdP. Clients that need more can require `min_assurance: A3`.
+  is provisioned from the IdP, and while that setting is off, sync revokes Slack A3 links made under the
+  email rule, so an earlier hijack through an edited Slack email does not stay A3. Clients that need more can require `min_assurance: A3`.
 - **Gap:** a person can still claim an account they control that no one else has claimed, such as a
   shared or bot account. Only the audit log and the admin queues show it.
 
@@ -109,7 +110,8 @@ An attacker with the SCIM token can create, change and deprovision people.
 
 ### Other notes
 
-- **Email exposure.** `handle` is never an email address, and only clients with `email: true` get one.
+- **Email exposure.** `handle` is never an email address, and only clients with `email: true` get one:
+  the directory-verified address, never a user principal name or a guest's address.
   The access log and change feed hold refs only. Stored emails are an HMAC plus ciphertext. **Gap:** the
   encryption key is a local Fernet key, not KMS.
 - **Audit tampering.** **Gap:** the audit tables live in the same database as everything else, with no

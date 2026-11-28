@@ -3,7 +3,8 @@
 A3 rules (the ONLY automatic links):
 - Slack, only with ``OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1`` (Slack provisioned from the IdP, so members
   cannot edit their email): full member's profile email HMAC == person's PiiVault.email_hmac. With the
-  setting off (the default), the same match is only an A0 suggestion for an admin to confirm.
+  setting off (the default), the same match is only an A0 suggestion for an admin to confirm, and a sync
+  revokes Slack A3 links made earlier under that rule (each one gets an A0 suggestion to re-approve).
 - GitHub: SAML external identity NameID == person's idp_subject.
 - Google Workspace / Microsoft Entra: directory accounts are admin-managed, so the directory email
   (Google ``primaryEmail``; Entra ``mail`` of Members only) HMAC == person's email_hmac. When the
@@ -104,10 +105,10 @@ def _upsert_account(db: Session, rec: ProviderAccountRecord) -> tuple[ProviderAc
     return acct, created
 
 
-def _a3_match(db: Session, rec: ProviderAccountRecord) -> Person | None:
+def _a3_match(db: Session, rec: ProviderAccountRecord, trust_slack_emails: bool) -> Person | None:
     """Apply the provider-specific A3 rules; only active people qualify."""
     queries = []
-    email_rule = DIRECTORY_PROVIDERS | ({"slack"} if settings.slack_emails_from_idp else set())
+    email_rule = DIRECTORY_PROVIDERS | ({"slack"} if trust_slack_emails else set())
     if rec.provider in email_rule and rec.verified_email:
         queries.append(select(Person).join(PiiVault).where(PiiVault.email_hmac == email_hmac(rec.verified_email)))
     if rec.provider == "github" and rec.saml_name_id:
@@ -156,9 +157,9 @@ def _add_suggestion(db: Session, rec: ProviderAccountRecord, person: Person, sco
     return True
 
 
-def _untrusted_email_suggestion(db: Session, rec: ProviderAccountRecord) -> int:
+def _untrusted_email_suggestion(db: Session, rec: ProviderAccountRecord, trust_slack_emails: bool) -> int:
     """Slack email that is not trusted for A3: suggest the one active person with that email (A0)."""
-    if rec.provider != "slack" or not rec.verified_email or settings.slack_emails_from_idp:
+    if rec.provider != "slack" or not rec.verified_email or trust_slack_emails:
         return 0
     rows = db.scalars(select(Person).join(PiiVault).where(
         PiiVault.email_hmac == email_hmac(rec.verified_email), Person.status == PersonStatus.active).limit(2)).all()
@@ -169,9 +170,30 @@ def _untrusted_email_suggestion(db: Session, rec: ProviderAccountRecord) -> int:
     return int(_add_suggestion(db, rec, rows[0], 100, reason))
 
 
-def _suggest(db: Session, rec: ProviderAccountRecord, people: list[Person]) -> int:
+SLACK_UNTRUSTED_REASON = "Slack email trust is off (OPENRESOLVE_SLACK_EMAILS_FROM_IDP)"
+
+
+def _revoke_untrusted_slack_link(db: Session, rec: ProviderAccountRecord, current: Identity) -> tuple[bool, bool]:
+    """With Slack email trust off, a Slack A3 link can only have come from the Slack email rule (the only
+    A3 rule for Slack). Revoke it and leave an A0 suggestion for the same pair so an admin can re-approve.
+
+    Returns (revoked, suggested).
+    """
+    if rec.provider != "slack" or current.link_method != LinkMethod.provider_asserted:
+        return False, False
+    person = current.person
+    revoke_identity(db, current.identity_id, actor=ACTOR, reason=SLACK_UNTRUSTED_REASON)
+    db.flush()
+    if person.status != PersonStatus.active:
+        return True, False
+    return True, _add_suggestion(db, rec, person, 100,
+                                 "A0: was an A3 link from the Slack profile email. Revoked because "
+                                 f"{SLACK_UNTRUSTED_REASON}. Confirm to link it again.")
+
+
+def _suggest(db: Session, rec: ProviderAccountRecord, people: list[Person], trust_slack_emails: bool) -> int:
     """Create A0 suggestions for an unmapped account (deduped; never re-suggest a dismissed pair)."""
-    created = _untrusted_email_suggestion(db, rec)
+    created = _untrusted_email_suggestion(db, rec, trust_slack_emails)
     for person in people:
         score, reason = name_score(rec, person.display_name or "")
         if score < SUGGEST_THRESHOLD:
@@ -204,8 +226,13 @@ def _check_mass_removal(db: Session, provider: Provider, records: list[ProviderA
                             f"listing; refusing to revoke in bulk. Check provider scope, then sync again.")
 
 
-def sync_provider(db: Session, provider: Provider) -> dict:
-    """Sync one provider tenant. Accounts that disappear from the listing are treated as deleted."""
+def sync_provider(db: Session, provider: Provider, *, trust_slack_emails: bool | None = None) -> dict:
+    """Sync one provider tenant. Accounts that disappear from the listing are treated as deleted.
+
+    ``trust_slack_emails`` defaults to ``settings.slack_emails_from_idp``.
+    """
+    if trust_slack_emails is None:
+        trust_slack_emails = settings.slack_emails_from_idp
     stats = dict(seen=0, new_accounts=0, linked=0, conflicts=0, suggestions=0, deleted=0, revoked=0)
     # Fetch the complete listing BEFORE touching the DB. Live clients raise ProviderError rather than
     # return a partial list; letting it propagate here means nothing below (deletion sweep) runs.
@@ -226,7 +253,14 @@ def sync_provider(db: Session, provider: Provider) -> dict:
         if rec.is_bot:
             continue
         current = active_link(db, rec.provider, rec.tenant, rec.external_id)
-        match = _a3_match(db, rec)
+        # Only reached for accounts in a complete listing that passed the mass-removal check.
+        if current is not None and not trust_slack_emails:
+            revoked, suggested = _revoke_untrusted_slack_link(db, rec, current)
+            if revoked:
+                stats["revoked"] += 1
+                stats["suggestions"] += suggested
+                current = None
+        match = _a3_match(db, rec, trust_slack_emails)
         if match is not None:
             before = current.assurance if current is not None and current.person_id == match.person_id else None
             result = link_identity(db, person_id=match.person_id, provider=rec.provider, tenant=rec.tenant,
@@ -240,7 +274,7 @@ def sync_provider(db: Session, provider: Provider) -> dict:
             if rec.handle:
                 current.handle = rec.handle
             continue
-        stats["suggestions"] += _suggest(db, rec, people)
+        stats["suggestions"] += _suggest(db, rec, people, trust_slack_emails)
 
     gone = db.scalars(select(ProviderAccount).where(
         ProviderAccount.provider == provider.name, ProviderAccount.tenant == provider.tenant,
@@ -254,8 +288,11 @@ def sync_provider(db: Session, provider: Provider) -> dict:
     return stats
 
 
-def run_sync(db: Session, provider_name: str | None = None) -> dict:
+def run_sync(db: Session, provider_name: str | None = None, *, trust_slack_emails: bool | None = None) -> dict:
     """Sync all registered providers (or one). Caller commits.
+
+    ``trust_slack_emails`` overrides ``settings.slack_emails_from_idp`` (``OPENRESOLVE_SLACK_EMAILS_FROM_IDP``)
+    for this run; the demo seed passes True.
 
     A provider whose listing fails is reported as ``{"aborted": True, "error": ...}`` and leaves its
     accounts and links untouched.
@@ -267,7 +304,7 @@ def run_sync(db: Session, provider_name: str | None = None) -> dict:
         if name not in providers:
             raise ValueError(f"unknown provider {name}")
         try:
-            out[name] = sync_provider(db, providers[name])
+            out[name] = sync_provider(db, providers[name], trust_slack_emails=trust_slack_emails)
         except ProviderError as e:
             # Abort this provider only: no accounts marked deleted, no links revoked. Others still sync.
             log.error("sync of %s aborted: %s", name, e)

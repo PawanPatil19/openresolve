@@ -146,9 +146,10 @@ Tests: `python -m pytest -q`
 
 - Not-found and not-permitted return the same `404 {"detail":"not_found"}`, so clients can't enumerate the directory.
 - The events feed carries account refs only: no person ids, names or emails.
-- Resolve answers never put an email in `handle`. For Google and Microsoft accounts, whose handle is the
-  email, `handle` is `null`. Only a client with `email: true` in the clients file gets the address, in a
-  separate `email` field. GitHub logins and Slack usernames are returned as before.
+- Resolve answers never put an email in `handle`: a handle that contains `@` (as for most Google and
+  Microsoft accounts) is `null`. Only a client with `email: true` in the clients file gets an address, in
+  a separate `email` field, and only the directory-verified one (Google primary email, Entra mailbox of a
+  member, never a guest). GitHub logins and Slack usernames are returned as before.
 - A request may raise the client's assurance floor but never lower it.
 - Frozen, revoked, suspended and deprovisioned records are never resolvable.
 - Emails are stored only as a keyed HMAC (for matching) and encrypted ciphertext.
@@ -172,7 +173,7 @@ Sync pulls accounts from each enabled provider (`OPENRESOLVE_PROVIDERS`, default
 
 A3 rules for these providers:
 
-- **Slack:** people can edit their own Slack email unless Slack is provisioned from the IdP (SAML SSO and SCIM). OpenResolve cannot check that, so you have to say so. Set `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1` to trust Slack profile emails for A3 links. It is off by default. While it is off, a Slack email that matches a person becomes an A0 suggestion in the unmapped queue for an admin to confirm. Links made earlier are kept. Either way only full members of the team count. Guests, Slack Connect users and users from other teams are synced with no email. The demo seed and `docker compose` turn the setting on, because the demo Slack stands for an IdP-provisioned workspace.
+- **Slack:** people can edit their own Slack email unless Slack is provisioned from the IdP (SAML SSO and SCIM). OpenResolve cannot check that, so you have to say so. Set `OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1` to trust Slack profile emails for A3 links. It is off by default. While it is off, a Slack email that matches a person becomes an A0 suggestion in the unmapped queue for an admin to confirm. A sync with the setting off also revokes Slack A3 links made earlier under the email rule, and leaves an A0 suggestion for each one so an admin can re-approve it. **If your Slack is provisioned from the IdP, set the setting before you upgrade**, or those links are revoked on the next sync. A failed or suspiciously short listing still aborts before anything is revoked. Either way only full members of the team count. Guests, Slack Connect users and users from other teams are synced with no email. The demo seed and `docker compose` turn the setting on, because the demo Slack stands for an IdP-provisioned workspace.
 - **Google and Microsoft:** the directory email (Google `primaryEmail`; Entra `mail`, members only, never guests) must match exactly one active person. If `OPENRESOLVE_IDP_ISSUER` is the Google issuer, or the Entra issuer for that tenant, the account id is also matched against the person's IdP subject. For Entra, that subject must be the `oid`.
 - **Suspended or blocked accounts:** a suspended Workspace account or a disabled Entra account is still the same person's account, so its link is kept. Only an account that has disappeared from the listing is treated as deleted.
 

@@ -183,11 +183,14 @@ curl -s https://openresolve.example.com/v1/resolve \
 
 Bots should not see staff email addresses unless they need them. So:
 
-- `handle` is never an email. For `google` and `microsoft`, where the account's handle is its email
-  (primary email, user principal name), `handle` is `null`. Any other handle that looks like an email is
-  also `null`.
-- `email` is `null` unless the client has `email: true` in the clients file. Then, for those accounts,
-  `email` holds the address. Turn it on only for a client that sends email.
+- `handle` is never an email. Any handle that contains `@` is `null`. That covers most `google` and
+  `microsoft` accounts, whose handle is the primary email or user principal name. Other handles, such as
+  a phone-number sign-in name or an account id, are returned.
+- `email` is `null` unless the client has `email: true` in the clients file. Then it is the account's directory-verified email: the Google primary email, or the Entra mailbox of a member (never a guest or `#EXT#` account). It is
+  never the user principal name. It is `null` when sync has not verified an address for the account (for
+  example a personal account linked by self-claim) or the mailbox differs from both the account's handle
+  and the person's IdP email, since only a keyed hash of it is stored. Turn it on only for a client that
+  sends email.
 - GitHub logins and Slack usernames are returned in `handle` as before.
 
 The access log and `GET /v1/events` hold refs only, never emails.

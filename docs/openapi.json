@@ -618,7 +618,7 @@
               }
             ],
             "title": "Handle",
-            "description": "Cached display handle, such as a GitHub login or Slack username (mutable; never use it as a key). Never an email address: it is `null` for providers whose handle is an email (`google`, `microsoft`)."
+            "description": "Cached display handle, such as a GitHub login or Slack username (mutable; never use it as a key). Never an email address: a handle that is an email (as for most `google` and `microsoft` accounts) is returned as `null`."
           },
           "email": {
             "anyOf": [
@@ -630,7 +630,7 @@
               }
             ],
             "title": "Email",
-            "description": "The account's email address. Present only for clients with `email: true` in `clients.yaml`, and only when the account's handle is an email; otherwise `null`."
+            "description": "The account's directory-verified email (Google primary email; Entra mailbox of a member, never a guest). Only for clients with `email: true` in `clients.yaml`, and only when sync has verified it; otherwise `null`."
           },
           "assurance": {
             "type": "string",

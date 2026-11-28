@@ -44,12 +44,9 @@ def seed(db: Session) -> dict:
     # The demo Slack workspace stands for one provisioned from the IdP, so its emails are trusted for A3
     # (OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1). A real deployment decides this itself; the default is off.
     set_providers(mock_providers())
-    trust_slack = settings.slack_emails_from_idp
-    settings.slack_emails_from_idp = True
     try:
-        stats = sync.run_sync(db)
+        stats = sync.run_sync(db, trust_slack_emails=True)
     finally:
-        settings.slack_emails_from_idp = trust_slack
         set_providers(None)
 
     gh = settings.github_tenant

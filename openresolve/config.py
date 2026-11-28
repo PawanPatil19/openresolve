@@ -8,6 +8,25 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 # Real deployments point OPENRESOLVE_CLIENTS_FILE at their own reviewed file.
 DEMO_CLIENTS_FILE = PACKAGE_DIR / "demo" / "clients.yaml"
 
+_TRUE = frozenset({"1", "true", "yes", "on"})
+_FALSE = frozenset({"0", "false", "no", "off"})
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    """Read a boolean env var: 1/true/yes/on or 0/false/no/off (any case). Unset or empty means `default`.
+
+    Anything else raises ValueError, so a typo stops the server at startup instead of silently
+    meaning "off".
+    """
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    raise ValueError(f"{name} must be one of 1/true/yes/on or 0/false/no/off, not {os.getenv(name)!r}")
+
 
 @dataclass
 class Settings:
@@ -76,10 +95,7 @@ class Settings:
     # Trust Slack profile emails for A3 auto-links. Turn on only when Slack is provisioned from your IdP
     # (SAML SSO + SCIM), so members cannot change their own email. Off: an email match is only an A0
     # suggestion for an admin to review.
-    slack_emails_from_idp: bool = field(
-        default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_EMAILS_FROM_IDP", "0").strip().lower()
-        in {"1", "true", "yes"}
-    )
+    slack_emails_from_idp: bool = field(default_factory=lambda: env_bool("OPENRESOLVE_SLACK_EMAILS_FROM_IDP"))
 
     # --- Google (Workspace + Gmail) and Microsoft (Entra ID + Outlook/M365) --------------------------
     # Tenants: Workspace primary domain ("consumer" for personal Gmail); Entra tenant id (GUID).

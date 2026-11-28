@@ -78,13 +78,14 @@ class ResolveOut(BaseModel):
     ]})
     ref: str = Field(description="Target account as `provider:tenant:external_id` (immutable id).")
     handle: str | None = Field(description="Cached display handle, such as a GitHub login or Slack username "
-                                           "(mutable; never use it as a key). Never an email address: it is "
-                                           "`null` for providers whose handle is an email (`google`, "
-                                           "`microsoft`).")
-    email: str | None = Field(default=None, description="The account's email address. Present only for "
-                                                         "clients with `email: true` in `clients.yaml`, "
-                                                         "and only when the account's handle is an email; "
-                                                         "otherwise `null`.")
+                                           "(mutable; never use it as a key). Never an email address: a "
+                                           "handle that is an email (as for most `google` and "
+                                           "`microsoft` accounts) is returned as `null`.")
+    email: str | None = Field(default=None, description="The account's directory-verified email "
+                                                         "(Google primary email; Entra mailbox of a member, "
+                                                         "never a guest). Only for clients with "
+                                                         "`email: true` in `clients.yaml`, and only when "
+                                                         "sync has verified it; otherwise `null`.")
     assurance: str = Field(description="Weaker of the two links' assurance levels: `A1`, `A2` or `A3`.")
     fresh_until: str = Field(description="UTC timestamp (ISO 8601, `Z`). You may cache the answer until "
                                          "then; drop it earlier on a matching revocation event.")

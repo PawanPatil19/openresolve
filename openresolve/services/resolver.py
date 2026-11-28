@@ -5,6 +5,7 @@ inactive person, below assurance floor and policy denial all look the same to ca
 """
 from __future__ import annotations
 
+import hmac
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,15 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from openresolve.config import settings
-from openresolve.models import ASSURANCE_RANK, Identity, IdentityState, PersonStatus
+from openresolve.crypto import decrypt, email_hmac
+from openresolve.models import ASSURANCE_RANK, Identity, IdentityState, PersonStatus, ProviderAccount
 from openresolve.services import audit
 from openresolve.services.policy import Client, get_registry
 
 _PART = re.compile(r"^[A-Za-z0-9._\-]{1,128}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_\-]{0,31}$")
 
-# Providers whose handle is the person's email address (Google primaryEmail, Microsoft UPN).
-EMAIL_HANDLE_PROVIDERS = frozenset({"google", "microsoft"})
+# Providers whose directory sync records a verified email (Google primaryEmail; Entra `mail`, members only).
+EMAIL_PROVIDERS = frozenset({"google", "microsoft"})
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,7 @@ class SubjectRef:
 class ResolveResult:
     ref: str            # e.g. slack:T0ACME:U0XYZ
     handle: str | None  # never an email address
-    email: str | None   # only for clients with `email: true`
+    email: str | None   # verified directory email; only for clients with `email: true`
     assurance: str      # min(source link, target link)
     fresh_until: str    # ISO8601 Z; consumers may cache until then
     person_id: str      # for logging only; never returned over the API
@@ -88,22 +90,46 @@ def _usable(identity: Identity | None) -> bool:
     return identity is not None and identity.revoked_at is None and identity.state == IdentityState.active
 
 
-def _is_email(provider: str, handle: str | None) -> bool:
-    return provider in EMAIL_HANDLE_PROVIDERS or (handle is not None and "@" in handle)
+def _looks_like_email(handle: str | None) -> bool:
+    return handle is not None and "@" in handle
 
 
-def public_handle(identity: Identity, client: Client) -> tuple[str | None, str | None]:
+def verified_email(db: Session, identity: Identity) -> str | None:
+    """The account's directory-verified email, or None.
+
+    Sync keeps only an HMAC of the verified email (Google ``primaryEmail``; Entra ``mail`` of members,
+    never guests or ``#EXT#`` accounts). So this returns a known address only when its HMAC matches:
+    the account's handle (Google primary email, or a UPN equal to the mailbox), or the person's own
+    IdP email. A UPN that differs from the mailbox, a guest, or an account sync never saw gives None.
+    """
+    if identity.provider not in EMAIL_PROVIDERS:
+        return None
+    acct = db.scalars(select(ProviderAccount).where(
+        ProviderAccount.provider == identity.provider, ProviderAccount.tenant == identity.tenant,
+        ProviderAccount.external_id == identity.external_id)).first()
+    if acct is None or acct.deleted or acct.email_hmac is None:
+        return None
+    candidates = [identity.handle, acct.handle]
+    pii = identity.person.pii
+    if pii is not None and pii.email_ciphertext is not None:
+        candidates.append(decrypt(pii.email_ciphertext))
+    for cand in candidates:
+        if (cand and _looks_like_email(cand) and "#EXT#" not in cand.upper()
+                and hmac.compare_digest(email_hmac(cand), acct.email_hmac)):
+            return cand.strip()
+    return None
+
+
+def public_handle(db: Session, identity: Identity, client: Client) -> tuple[str | None, str | None]:
     """(handle, email) to return to `client`.
 
-    An email address is never sent as `handle`. For Google and Microsoft accounts it goes in `email`,
-    and only when the client has `email: true` in the clients file. An email-looking handle on any
-    other provider (for example typed in by an admin) is dropped, not passed on as an email.
+    An email address is never sent as `handle` (any handle containing "@" becomes null; other handles,
+    such as logins, usernames or account ids, are kept). `email` is the verified directory email of a
+    Google or Microsoft account, and only for clients with `email: true` in the clients file.
     """
-    handle = identity.handle
-    if not _is_email(identity.provider, handle):
-        return handle, None
-    allowed = client.email and identity.provider in EMAIL_HANDLE_PROVIDERS and handle is not None and "@" in handle
-    return None, (handle if allowed else None)
+    handle = None if _looks_like_email(identity.handle) else identity.handle
+    email = verified_email(db, identity) if client.email else None
+    return handle, email
 
 
 def _lookup(db: Session, src: SubjectRef, to_provider: str, floor: str) -> tuple[Identity, Identity] | None:
@@ -144,7 +170,7 @@ def resolve(db: Session, client: Client, *, from_ref: str, to_provider: str, pur
                         result="hit", person_id=source.person_id)
     now = now or datetime.now(UTC)
     fresh = (now + timedelta(seconds=settings.resolve_ttl_seconds)).astimezone(UTC)
-    handle, email = public_handle(target, client)
+    handle, email = public_handle(db, target, client)
     return ResolveResult(
         ref=f"{target.provider}:{target.tenant}:{target.external_id}",
         handle=handle,

@@ -103,9 +103,10 @@ a two-part ref), `external_id`, `handle` (`str | None`), `assurance` (`Assurance
 `fresh_until` (an aware UTC `datetime`) and `email` (`str | None`). `is_fresh(now=None)` returns `True`
 until `fresh_until`.
 
-`handle` is never an email address. For Google and Microsoft accounts, whose handle is an email, it is
-`None`. `email` holds the address only when your client has `email: true` in the server's clients file;
-otherwise it is `None`. See [Emails](api.md#emails).
+`handle` is never an email address: a handle that contains `@`, as for most Google and Microsoft
+accounts, is `None`. `email` is the directory-verified address (Google primary email, Entra mailbox of a
+member) and is set only when your client has `email: true` in the server's clients file and sync has
+verified one; otherwise it is `None`. See [Emails](api.md#emails).
 
 ### `RevocationEvent`
 
