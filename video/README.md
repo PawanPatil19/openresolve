@@ -7,7 +7,7 @@ and in the repository README.
 |---|---|
 | `scene.html` | The animation. One canvas drawn by `render(t)`, a pure function of time, so each frame is reproducible. Open it in a browser to preview in real time. |
 | `render.mjs` | Steps through `scene.html` with Playwright (Chromium) at 30 fps and pipes the frames to ffmpeg. `--stills 4,33` writes PNG stills instead. |
-| `music.py` | Synthesizes the soundtrack with numpy: drums, bass, supersaw stabs and pads, arps, risers and hit effects, timed to the scene cuts. |
+| `music.py` | Synthesizes the soundtrack with numpy: drums, pulsing bass, pads, arpeggio, a riser and soft transitions, timed to the scene cuts. |
 | `build.sh` | Runs both and writes `website/assets/intro.mp4`, `website/assets/intro-poster.jpg` and `docs/intro.gif`. |
 
 ## Rebuild
@@ -28,24 +28,27 @@ Rendering takes roughly 10 to 15 minutes, mostly frame capture. Intermediate fil
 
 ## Story
 
-The cut is 52 seconds on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s). Scene changes,
-slams, flashes and particle bursts in `scene.html` land on hits in `music.py`; both files list the
-shared cue times.
+The cut is 52 seconds on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s). Scene changes in
+`scene.html` line up with the musical sections in `music.py`; both files list the shared times.
+The style is a restrained dev-tool product film: dark neutral palette with one accent color,
+smooth ease-out motion with no overshoot, slow push-ins for depth, and UI drawn like the real
+tools.
 
 | Time | Scene | On screen |
 |---|---|---|
-| 0:00 | Hook | "Who is this person in that tool?" slams in word by word. |
-| 0:04 | Logo | The OpenResolve mark slams in with a flash; the drums start. |
-| 0:08 | The problem | CI fails and the bot must DM the author on Slack, but the GitHub and Slack emails differ. |
-| 0:16 | The usual fixes | Mapping files, email matching and directory dumps get struck out, then the build: "There's a better way." |
-| 0:22 | Drop: Meet OpenResolve | People come from the IdP; accounts link on immutable IDs with assurance levels A3, A2, A1 (provider-asserted, self-claimed, admin-linked). |
-| 0:32 | One call | `client.resolve("github:12345", to="slack")` returns the Slack user and the DM is delivered. |
-| 0:40 | Built to be trusted | Purpose-scoped, quota-limited, audited lookups; deprovisioning revokes every link. |
+| 0:00 | Hook | "Who is this person in that tool?" with `github:12345 → slack:?`. |
+| 0:04 | Logo | OpenResolve: identity resolution for every tool your company runs. |
+| 0:08 | 01 The problem | A CI run fails; the Slack lookup finds no member for the author's GitHub email. |
+| 0:16 | 02 Today's workarounds | Mapping file, email matching and directory export get struck out; "There's a better way." |
+| 0:22 | Reveal | A person record from the IdP linked to four accounts on immutable IDs, with A3/A2/A1 assurance. |
+| 0:32 | 03 One call | `client.resolve("github:12345", to="slack")` returns the Slack user; the message is delivered. |
+| 0:40 | 04 Built for a sensitive graph | Purpose-scoped, quota-limited, audited lookups; deprovisioning revokes every link. |
 | 0:46 | Outro | Logo, repository and website links. |
 
 There is no narration. The captions carry the story, so the video works muted. The soundtrack
-is an upbeat launch track: punchy kick and claps, a bouncy bassline, supersaw stabs and arps, a
-minor-key groove under the problem, a riser and snare roll into a major-key drop, and a final hit.
+is a modern electronic bed: warm pads and a pulsing bass, drums from the logo, a minor
+two-chord loop under the problem, a riser into the reveal where the harmony lifts, and a held
+major chord at the end. Effects are limited to a few soft transitions.
 
 ## License
 
