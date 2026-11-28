@@ -16,6 +16,7 @@
     <div class="wrap">
       <a class="brand" href="/"><img src="/assets/favicon.svg" alt="">OpenResolve</a>
       <ul>
+        <li class="hide-sm"><a href="#intro">Video</a></li>
         <li class="hide-sm"><a href="#how">How it works</a></li>
         <li class="hide-sm"><a href="#features">Features</a></li>
         <li><a href="/docs">Docs</a></li>
@@ -46,6 +47,32 @@ person = client.resolve("github:12345", to="slack")  <span class="c"># None if n
 if person:
     person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
     person.assurance  <span class="c"># Assurance.A3</span></pre>
+      </div>
+    </section>
+
+    <section id="intro" class="intro">
+      <div class="wrap">
+        <h2 class="center">See it in under a minute</h2>
+        <div class="video">
+          <video controls playsinline preload="none" poster="/assets/intro-poster.jpg" width="1920" height="1080"
+                 aria-label="OpenResolve intro video, under a minute, with music and on-screen captions">
+            <source src="/assets/intro.mp4" type="video/mp4">
+            <a href="/assets/intro.mp4">Download the OpenResolve intro video (MP4)</a>
+          </video>
+        </div>
+        <p class="video-note">No narration: the story is told in on-screen captions. Original music, synthesized for this video.</p>
+        <details class="transcript">
+          <summary>Read the video transcript</summary>
+          <ol>
+            <li><strong>Hook.</strong> Who is this person in that tool? Ask OpenResolve.</li>
+            <li><strong>The problem.</strong> A CI build fails on main and the bot has to DM the author on Slack. But their GitHub email (alice.codes@gmail.com) doesn't match their Slack email (alice@acme.com).</li>
+            <li><strong>The usual fixes.</strong> Teams improvise with a mapping file, email matching or a directory dump. They go stale, misroute alerts and keep messaging people who left. There's a better way.</li>
+            <li><strong>Meet OpenResolve.</strong> Your IdP is the source of truth for who exists. Alice's GitHub, Slack, Google and Microsoft accounts link to her on immutable IDs, each with an assurance level: A3 provider-asserted, A2 self-claimed via OAuth, A1 admin-linked.</li>
+            <li><strong>One call.</strong> From any code, through the REST API or the Python SDK: <code>client.resolve("github:12345", to="slack")</code> returns <code>slack:T0ACME:U0ALICE</code> at A3, and the CI bot's DM reaches Alice.</li>
+            <li><strong>Built to be trusted.</strong> Every lookup is purpose-scoped, quota-limited and audited, with no enumeration. Offboard Alice once in the IdP and all four links are revoked, with a <code>person.deprovisioned</code> event.</li>
+            <li><strong>Get it.</strong> Identity resolution API and SDK, open source and self-hosted: github.com/PawanPatil19/openresolve and openresolve.vercel.app.</li>
+          </ol>
+        </details>
       </div>
     </section>
 
