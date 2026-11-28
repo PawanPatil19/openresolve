@@ -4,7 +4,7 @@ install:
 seed:
 	python -m openresolve.seed
 run:
-	uvicorn openresolve.main:app --reload --port 8000
+	OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app --reload --port 8000
 test:
 	python -m pytest -q
 lint:

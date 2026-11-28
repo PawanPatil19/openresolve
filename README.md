@@ -73,12 +73,13 @@ The public OpenAPI spec is committed at [docs/openapi.json](docs/openapi.json); 
 pip install "openresolve[server] @ git+https://github.com/PawanPatil19/openresolve"
 #   (from a checkout instead: pip install -e ".[server,dev]")
 python -m openresolve.seed                 # demo company in ./openresolve.db: 12 people, mock providers
-uvicorn openresolve.main:app --port 8000
+OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app --port 8000   # dev mode: demo secrets and tokens
 ```
 
 With no settings the server uses the bundled demo client registry (`openresolve/demo/clients.yaml`) and a
 SQLite file in the current directory. Point `OPENRESOLVE_CLIENTS_FILE` and `OPENRESOLVE_DATABASE_URL` at your
-own for anything real.
+own for anything real. Without `OPENRESOLVE_DEV_MODE=1` the server refuses to start while it would use
+the public dev secrets, the demo registry, or any plain-text `dev_token`.
 
 - Admin console: http://localhost:8000/admin (token: `dev-admin-token`)
 - Public API docs: http://localhost:8000/docs (only `/v1`; SCIM, admin and `/me` routes are internal and
@@ -147,7 +148,7 @@ link history and which tools resolved them, and lets them link GitHub, Google (W
 Microsoft (Entra work accounts or personal Outlook / M365) as **A2** self-claims, or remove their own A2 links.
 Accounts are keyed on immutable ids (GitHub `id`, Google `sub`, Microsoft `oid`), never on email.
 
-Set `OPENRESOLVE_BASE_URL` to the public URL of this service (e.g. `https://openresolve.example.com`) and `OPENRESOLVE_DEV_MODE=0`.
+Set `OPENRESOLVE_BASE_URL` to the public URL of this service (e.g. `https://openresolve.example.com`) and leave `OPENRESOLVE_DEV_MODE` unset (dev mode is off by default).
 Register these redirect URIs with each provider:
 
 | Flow | Redirect URI |
@@ -179,7 +180,7 @@ URI, then set `OPENRESOLVE_MICROSOFT_CLIENT_ID`, `OPENRESOLVE_MICROSOFT_CLIENT_S
 
 **Local dev.** With `OPENRESOLVE_DEV_MODE=1` and no `OPENRESOLVE_OIDC_ISSUER`, `/me/login` is a labelled DEV page to pick any
 active person, and a provider without a client id shows a labelled stub page to type the account id. With
-`OPENRESOLVE_DEV_MODE=0`, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return `503` instead.
+dev mode off, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return `503` instead.
 
 The link `state` is signed, expires after 10 minutes, is bound to the session person and to an HttpOnly cookie
 (which also holds the PKCE verifier and nonce), and is single-use.
@@ -188,7 +189,7 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 
 | Stub | Production path |
 |---|---|
-| Static dev bearer tokens per client | Workload OIDC (GitHub Actions, GKE). The seam is the `Authenticator` class in `policy.py` |
+| Static bearer tokens per client, stored as SHA-256 hashes (`token_sha256`) | Workload OIDC (GitHub Actions, GKE). The seam is the `Authenticator` class in `policy.py` |
 | Mock providers loaded from `openresolve/providers/fixtures.json` (the default, `OPENRESOLVE_PROVIDER_MODE=mock`) | Live clients for GitHub, Slack, Google Workspace and Microsoft Entra are built in (see [Providers](#providers)). Still missing: minting the Google token from a service account inside the service, and webhook/event-driven sync instead of polling |
 | Dev login page and stub link pages when SSO / OAuth clients are unset (`OPENRESOLVE_DEV_MODE=1` only) | Real OIDC SSO + GitHub / Google / Microsoft OAuth, see [Person SSO and self-service linking](#person-sso-and-self-service-linking) |
 | Fernet with a dev key | KMS envelope encryption |
@@ -201,8 +202,10 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 
 **Security / deployment**
-- Resolve clients authenticate with static dev bearer tokens. Workload OIDC (GitHub Actions, GKE) is designed but not built (`Authenticator` seam in `policy.py`).
-- With `OPENRESOLVE_DEV_MODE=0` the app refuses to start while any secret still has its public dev default. Dev mode is on by default, so turn it off anywhere real.
+- Resolve clients authenticate with static bearer tokens. The clients file stores only their SHA-256 hashes
+  (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate. Workload OIDC (GitHub Actions, GKE) is designed but not built (`Authenticator` seam in `policy.py`).
+- Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
+  its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
 - Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
 - The admin console uses one shared admin token. It has no admin SSO, no per-admin identity, no rate limit on login, and no dual approval for manual links.
 - PII encryption uses a local Fernet key. KMS envelope encryption is not wired.

@@ -3,6 +3,7 @@
 # catches files the wheel forgot to ship (for example the demo client registry).
 # Usage: scripts/smoke_installed.sh   (with the wheel already installed in the active Python)
 set -euo pipefail
+export OPENRESOLVE_DEV_MODE=1   # the quickstart runs the demo registry and dev secrets
 work=$(mktemp -d)
 cd "$work"
 python -m openresolve.seed > /dev/null

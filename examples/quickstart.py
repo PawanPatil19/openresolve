@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OpenResolve Python client quickstart: one lookup, a batch, and revocation sync.
 
-Run a local server first (see README: `python -m openresolve.seed && uvicorn openresolve.main:app`), then:
+Run a local server first (see README:
+`python -m openresolve.seed && OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app`), then:
 
     OPENRESOLVE_URL=http://localhost:8000 OPENRESOLVE_TOKEN=dev-ci-notifier-token python examples/quickstart.py
 """

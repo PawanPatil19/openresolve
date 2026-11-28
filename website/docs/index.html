@@ -61,7 +61,7 @@
 cd openresolve
 pip install -e ".[server,dev]"           <span class="c"># server + dev tools</span>
 python -m openresolve.seed                 <span class="c"># demo company, mock GitHub + Slack</span>
-uvicorn openresolve.main:app --port 8000</pre>
+OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app --port 8000   <span class="c"># dev mode: demo secrets</span></pre>
       <ul>
         <li>Admin console: <code>http://localhost:8000/admin</code> (token <code>dev-admin-token</code>)</li>
         <li>Interactive API docs: <code>http://localhost:8000/docs</code> (the public <code>/v1</code> API only)</li>
@@ -199,9 +199,10 @@ client.close()                                               <span class="c"># o
 
       <h2 id="clients">Clients and policy</h2>
       <p>Every caller is a registered client in the clients file named by <code>OPENRESOLVE_CLIENTS_FILE</code>. Without it the server uses the bundled demo file, <code>openresolve/demo/clients.yaml</code>. Keep your own file in Git and change it through review.</p>
+      <p>The file holds only a SHA-256 hash of each client's token. <code>python -m openresolve.tokens</code> prints a new token for the caller and the <code>token_sha256</code> line for the file. Plain-text <code>dev_token</code> entries, used by the demo registry, work only with <code>OPENRESOLVE_DEV_MODE=1</code>.</p>
 <pre>clients:
   - id: ci-notifier
-    dev_token: dev-ci-notifier-token     <span class="c"># MVP only, see Status</span>
+    token_sha256: 9d118d50...74cf49      <span class="c"># hash only; a list of two to rotate</span>
     purposes: [ci-failure-notification]
     allow:
       - { from: github, to: slack }
@@ -261,7 +262,7 @@ client.close()                                               <span class="c"># o
       <div class="table-wrap"><table>
         <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><code>OPENRESOLVE_DEV_MODE</code></td><td>Set to <code>0</code> anywhere real. The app then refuses to start while any secret still has its dev default.</td></tr>
+          <tr><td><code>OPENRESOLVE_DEV_MODE</code></td><td>Off by default. Set to <code>1</code> only for a local demo. While it is off, the app refuses to start if any secret still has its dev default, if the clients file is the bundled demo, or if any client has a plain-text <code>dev_token</code>.</td></tr>
           <tr><td><code>OPENRESOLVE_DATABASE_URL</code></td><td>SQLAlchemy URL, for example <code>postgresql+psycopg://…</code>.</td></tr>
           <tr><td><code>OPENRESOLVE_HMAC_KEY</code></td><td>Key for the email HMAC used for matching.</td></tr>
           <tr><td><code>OPENRESOLVE_FERNET_KEY</code></td><td>Key that encrypts stored emails.</td></tr>
@@ -285,7 +286,7 @@ client.close()                                               <span class="c"># o
       <h2 id="status">Status and gaps</h2>
       <p>OpenResolve is an early MVP. The main gaps before production use:</p>
       <ul>
-        <li>Resolve clients use static bearer tokens. Workload OIDC (GitHub Actions, GKE) is designed but not built.</li>
+        <li>Resolve clients use static bearer tokens, stored as hashes. Workload OIDC (GitHub Actions, GKE) is designed but not built.</li>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
         <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>

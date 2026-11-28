@@ -40,7 +40,10 @@ Authorization: Bearer <token>
 A missing, malformed or unknown token gets `401 {"detail":"unauthorized"}` with
 `WWW-Authenticate: Bearer`.
 
-In this release each client has a static `dev_token`. Workload identity (verifying a GitHub Actions or
+In this release each client has a static token. The clients file stores only its SHA-256 hash
+(`token_sha256`), so the file can live in Git. Make a token and its hash with `python -m openresolve.tokens`,
+and list two hashes while you rotate. A plain-text `dev_token` is accepted only with `OPENRESOLVE_DEV_MODE=1`
+(the demo registry uses them). Workload identity (verifying a GitHub Actions or
 GKE OIDC token and mapping its claims to a client) is designed behind the `Authenticator` seam in
 `openresolve/services/policy.py` but not built yet.
 
@@ -49,7 +52,7 @@ A client entry looks like this:
 ```yaml
 clients:
   - id: ci-notifier
-    dev_token: dev-ci-notifier-token
+    token_sha256: 9d118d505a73d39536a91ccf30e7ac6e617ecb6503da3ef41b00be748374cf49   # or a list, to rotate
     purposes: [ci-failure-notification]   # what it may resolve for
     allow:                                # which provider pairs, from -> to
       - { from: github, to: slack }

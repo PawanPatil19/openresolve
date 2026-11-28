@@ -1,6 +1,7 @@
 import os
 
 os.environ["OPENRESOLVE_DATABASE_URL"] = "sqlite://"  # in-memory, before app imports
+os.environ.setdefault("OPENRESOLVE_DEV_MODE", "1")  # tests use the demo registry and dev secrets
 
 import pytest
 from fastapi.testclient import TestClient
