@@ -23,7 +23,7 @@ on-call bots, internal tools, sync jobs, one-off scripts.
 
 <a href="https://openresolve.vercel.app/#intro"><img src="docs/intro.gif" width="720" alt="Animated preview: a person from the IdP linked to GitHub, Slack, Google and Microsoft accounts, each link with an assurance level"></a>
 
-**[Watch the one-minute intro video](https://openresolve.vercel.app/#intro)** (with music; [MP4](website/assets/intro.mp4)).
+**[Watch the 50-second intro video](https://openresolve.vercel.app/#intro)** (with music; [MP4](website/assets/intro.mp4)).
 The video is generated from code in [`video/`](video/README.md).
 
 See [docs/api.md](docs/api.md) for the REST reference, [docs/python-sdk.md](docs/python-sdk.md) for the

@@ -1,13 +1,13 @@
 # Intro video
 
-A one-minute animated intro to OpenResolve, shown on the [website](https://openresolve.vercel.app/#intro)
+A 50-second animated intro to OpenResolve, shown on the [website](https://openresolve.vercel.app/#intro)
 and in the repository README.
 
 | File | What it is |
 |---|---|
 | `scene.html` | The animation. One canvas drawn by `render(t)`, a pure function of time, so each frame is reproducible. Open it in a browser to preview in real time. |
 | `render.mjs` | Steps through `scene.html` with Playwright (Chromium) at 30 fps and pipes the frames to ffmpeg. `--stills 4,33` writes PNG stills instead. |
-| `music.py` | Synthesizes the soundtrack with numpy: pads, arpeggio, bass, drums and risers, timed to the scene cuts. |
+| `music.py` | Synthesizes the soundtrack with numpy: drums, bass, supersaw stabs and pads, arps, risers and hit effects, timed to the scene cuts. |
 | `build.sh` | Runs both and writes `website/assets/intro.mp4`, `website/assets/intro-poster.jpg` and `docs/intro.gif`. |
 
 ## Rebuild
@@ -28,17 +28,24 @@ Rendering takes roughly 10 to 15 minutes, mostly frame capture. Intermediate fil
 
 ## Story
 
-| Time | Scene | Caption |
-|---|---|---|
-| 0:00 | Title | Who is this person in that tool? |
-| 0:06 | The problem | A CI job fails and the bot must DM the author on Slack, but the GitHub and Slack emails differ. |
-| 0:16 | The usual fixes | Mapping files, email matching and directory dumps go stale, misroute alerts and keep messaging people who left. |
-| 0:25 | Meet OpenResolve | People come from the IdP; accounts link on immutable IDs with assurance levels A3, A2, A1 (provider-asserted, self-claimed, admin-linked). |
-| 0:39 | One call | `client.resolve("github:12345", to="slack")` returns the Slack user and the DM is delivered. |
-| 0:50 | Built to be trusted | Purpose-scoped, quota-limited, audited lookups; deprovisioning revokes every link. |
-| 0:58 | Outro | Repository and website links. |
+The cut is about 50 seconds on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s). Scene changes,
+slams, flashes and particle bursts in `scene.html` land on hits in `music.py`; both files list the
+shared cue times.
 
-There is no narration. The captions carry the story, so the video works muted.
+| Time | Scene | On screen |
+|---|---|---|
+| 0:00 | Hook | "Who is this person in that tool?" slams in word by word. |
+| 0:04 | Logo | The OpenResolve mark slams in with a flash; the drums start. |
+| 0:08 | The problem | CI fails and the bot must DM the author on Slack, but the GitHub and Slack emails differ. |
+| 0:16 | The usual fixes | Mapping files, email matching and directory dumps get struck out, then the build: "There's a better way." |
+| 0:22 | Drop: Meet OpenResolve | People come from the IdP; accounts link on immutable IDs with assurance levels A3, A2, A1 (provider-asserted, self-claimed, admin-linked). |
+| 0:32 | One call | `client.resolve("github:12345", to="slack")` returns the Slack user and the DM is delivered. |
+| 0:40 | Built to be trusted | Purpose-scoped, quota-limited, audited lookups; deprovisioning revokes every link. |
+| 0:46 | Outro | Logo, repository and website links. |
+
+There is no narration. The captions carry the story, so the video works muted. The soundtrack
+is an upbeat launch track: punchy kick and claps, a bouncy bassline, supersaw stabs and arps, a
+minor-key groove under the problem, a riser and snare roll into a major-key drop, and a final hit.
 
 ## License
 
