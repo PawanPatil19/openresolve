@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}My identities{% endblock %} · OpenResolve</title>
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body class="me-page">
+<header class="me-top">
+  <a class="brand" href="/me"><span class="logo" aria-hidden="true">OR</span><span>OpenResolve</span></a>
+  {% if person %}
+  <div class="row">
+    <span class="muted small">Signed in as <strong>{{ person.display_name or person.person_id[:8] }}</strong></span>
+    <form method="post" action="/me/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
+    </form>
+  </div>
+  {% endif %}
+</header>
+<main class="me-main">
+  {% if flash %}<div class="flash flash-{{ flash.kind }}" role="status">{{ flash.msg }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

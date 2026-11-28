@@ -1,0 +1,26 @@
+{% extends "me/base.html" %}
+{% block title %}Sign in (dev){% endblock %}
+{% block content %}
+<section class="card me-narrow">
+  <h1>Sign in <span class="badge b-a1">DEV LOGIN · no SSO</span></h1>
+  <p class="notice">Development only. <code>OPENRESOLVE_OIDC_ISSUER</code> is not set and <code>OPENRESOLVE_DEV_MODE=1</code>,
+    so this page stands in for your identity provider and lets you act as any active person.
+    Never run like this in production.</p>
+  {% if people %}
+  <ul class="me-pick">
+    {% for p in people %}
+    <li>
+      <form method="post" action="/me/dev-login" class="row">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <input type="hidden" name="person_id" value="{{ p.person_id }}">
+        <span class="grow"><strong>{{ p.display_name or "(no name)" }}</strong>
+          <span class="muted mono small">{{ p.idp_subject }}</span></span>
+        <button class="btn btn-sm" type="submit">Sign in as {{ p.display_name or p.person_id[:8] }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<div class="empty">No active people. Run <code>python -m openresolve.seed</code> or provision via SCIM.</div>{% endif %}
+</section>
+{% endblock %}

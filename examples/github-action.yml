@@ -1,0 +1,31 @@
+# Example: notify the commit author on Slack when CI fails.
+name: ci
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  id-token: write   # lets the job request a GitHub Actions OIDC token for the resolve API
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+
+      - name: Notify author of failure
+        if: failure()
+        env:
+          OPENRESOLVE_URL: https://identity.internal.example.com
+          GITHUB_ACTOR_ID: ${{ github.actor_id }}   # immutable numeric id, not the login
+          SLACK_NOTIFY_URL: ${{ secrets.SLACK_NOTIFY_URL }}
+          FALLBACK_CHANNEL: "#ci-failures"
+          # MVP: the server only accepts static dev tokens, so use a repository secret:
+          OPENRESOLVE_TOKEN: ${{ secrets.OPENRESOLVE_CI_NOTIFIER_TOKEN }}
+        run: |
+          # Production (not in the MVP): exchange for a short-lived OIDC token instead of a secret.
+          # The server verifies it against GitHub's JWKS and maps `repository`/`sub` to a client id.
+          # OPENRESOLVE_TOKEN=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          #   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=openresolve" | jq -r .value)
+          pip install httpx
+          python examples/ci_notifier.py --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"

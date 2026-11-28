@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+openresolve.db
+.pytest_cache/
+.env
+.env.*
+*.egg-info/
+.ruff_cache/

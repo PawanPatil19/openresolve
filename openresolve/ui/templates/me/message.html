@@ -1,0 +1,9 @@
+{% extends "me/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="card me-narrow">
+  <h1>{{ title }}</h1>
+  <p class="muted">{{ text }}</p>
+  {% if action %}<a class="btn btn-primary" href="{{ action[0] }}">{{ action[1] }}</a>{% endif %}
+</section>
+{% endblock %}

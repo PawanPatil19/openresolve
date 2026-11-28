@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block body_class %}login-page{% endblock %}
+{% block bare %}
+<main class="login">
+  <div class="card login-card">
+    <div class="brand"><span class="logo" aria-hidden="true">OR</span><span>OpenResolve</span></div>
+    <h1>Admin console</h1>
+    <p class="muted">Enter the admin token to continue.</p>
+    {% if error %}<div class="flash flash-err" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" action="/admin/login" class="stack">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label>Admin token
+        <input type="password" name="token" autocomplete="current-password" required autofocus>
+      </label>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

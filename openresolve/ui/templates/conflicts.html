@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "macros.html" import assurance, person_link, csrf_field, empty with context %}
+{% block title %}Conflicts{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Conflicts</h1><p class="muted">The same provider account was claimed by a second person. The existing link is frozen (not resolvable) until you decide.</p></div>
+</header>
+{% for c in rows %}
+{% set ex = existing.get(c.existing_identity_id) %}
+<section class="card conflict">
+  <div class="card-head">
+    <h2><span class="strong">{{ c.provider|plabel }}</span> <span class="mono small">{{ c.tenant }}:{{ c.external_id }}</span></h2>
+    <span class="muted small">#{{ c.id }} · opened {{ c.created_at|ago }}</span>
+  </div>
+  <div class="versus">
+    <div class="side">
+      <div class="side-label">Existing link holder <span class="badge s-frozen">Frozen</span></div>
+      {% if ex %}
+      <div class="side-name">{{ person_link(people, ex.person_id) }}</div>
+      <div class="small">handle <strong>{{ ex.handle or "—" }}</strong> · {{ (ex.link_method|ev).replace("_", " ") }}</div>
+      <div>{{ assurance(ex.assurance) }}</div>
+      <div class="small muted">verified {{ ex.verified_at|dt }}</div>
+      {% else %}<div class="muted">Identity {{ c.existing_identity_id[:8] }} not found</div>{% endif %}
+    </div>
+    <div class="vs" aria-hidden="true">vs</div>
+    <div class="side">
+      <div class="side-label">Claimant</div>
+      <div class="side-name">{{ person_link(people, c.claimant_person_id) }}</div>
+      <div class="small">handle <strong>{{ c.claimant_handle or "—" }}</strong> · {{ c.claimant_method.replace("_", " ") }}</div>
+      <div>{{ assurance({"provider_asserted": "A3", "self_claim_oauth": "A2", "admin_manual": "A1"}.get(c.claimant_method)) }}</div>
+    </div>
+  </div>
+  <form method="post" action="/admin/conflicts/{{ c.id }}/resolve" class="decide">
+    {{ csrf_field() }}
+    <fieldset class="radios">
+      <legend>Decision</legend>
+      {% for key, label in decisions.items() %}
+      <label class="radio"><input type="radio" name="decision" value="{{ key }}" required> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <label class="grow">Reason <input name="reason" required placeholder="Evidence for this decision"></label>
+    <button class="btn btn-primary" type="submit">Resolve</button>
+  </form>
+</section>
+{% else %}
+<section class="card">{{ empty("No open conflicts. Nothing is frozen.") }}</section>
+{% endfor %}
+
+{% if recent %}
+<section class="card flush">
+  <div class="card-head pad"><h2>Recently resolved</h2></div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Account</th><th>Resolution</th><th>Resolved</th></tr></thead>
+    <tbody>{% for c in recent %}<tr><td>{{ c.id }}</td><td class="mono small">{{ c.provider }}:{{ c.tenant }}:{{ c.external_id }}</td><td class="small">{{ c.resolution or "—" }}</td><td class="small nowrap">{{ c.resolved_at|dt }}</td></tr>{% endfor %}</tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "macros.html" import person_link, csrf_field, empty with context %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Overview</h1>
+    <p class="muted">Health of the people graph and the resolve API.</p>
+  </div>
+  <form method="post" action="/admin/sync">
+    {{ csrf_field() }}
+    <button class="btn btn-primary" type="submit">Run sync now</button>
+  </form>
+</header>
+
+<section class="tiles">
+  <a class="tile" href="/admin/people?status=active">
+    <span class="tile-label">Active people</span>
+    <span class="tile-value">{{ stats.active_people }}</span>
+  </a>
+  {% for prov, l in stats.linked.items() %}
+  <div class="tile">
+    <span class="tile-label">{{ prov|plabel }} linked ≥ A2</span>
+    <span class="tile-value">{{ l.pct }}<small>%</small></span>
+    <progress class="meter{{ ' meter-low' if l.pct < 70 }}" max="100" value="{{ l.pct }}" aria-label="{{ l.pct }} percent linked"></progress>
+    <span class="tile-sub">{{ l.n }} of {{ stats.active_people }} people</span>
+  </div>
+  {% endfor %}
+  <a class="tile" href="/admin/queues/unmapped">
+    <span class="tile-label">Unmapped accounts</span>
+    <span class="tile-value">{{ stats.unmapped }}</span>
+    <span class="tile-sub">{{ stats.suggestions }} open suggestion{{ "s" if stats.suggestions != 1 }}</span>
+  </a>
+  <a class="tile{{ ' tile-alert' if stats.conflicts }}" href="/admin/queues/conflicts">
+    <span class="tile-label">Open conflicts</span>
+    <span class="tile-value">{{ stats.conflicts }}</span>
+    <span class="tile-sub">{{ "Frozen links need a decision" if stats.conflicts else "Nothing frozen" }}</span>
+  </a>
+  <a class="tile tile-wide" href="/admin/audit?tab=access">
+    <span class="tile-label">Resolves · last 24h</span>
+    <div class="split">
+      <div><span class="tile-value">{{ stats.resolves.hit }}</span><span class="tile-sub">hit</span></div>
+      <div><span class="tile-value">{{ stats.resolves.miss }}</span><span class="tile-sub">miss</span></div>
+      <div><span class="tile-value{{ ' danger' if stats.resolves.denied }}">{{ stats.resolves.denied }}</span><span class="tile-sub">denied</span></div>
+      {% if stats.resolves.throttled %}<div><span class="tile-value">{{ stats.resolves.throttled }}</span><span class="tile-sub">throttled</span></div>{% endif %}
+    </div>
+  </a>
+</section>
+
+<div class="grid-2">
+  {% if signals is not none %}
+  <section class="card">
+    <div class="card-head"><h2>Anomaly signals</h2><span class="muted small">last 10 min</span></div>
+    {% if signals %}
+    <ul class="signals">
+      {% for s in signals %}
+      <li class="sig sig-{{ s.severity|lower }}"><strong>{{ s.title }}{% if s.client %} <span class="tag">{{ s.client }}</span>{% endif %}</strong>{% if s.message %}<span>{{ s.message }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty("No anomalies detected.") }}{% endif %}
+  </section>
+  {% endif %}
+  <section class="card">
+    <div class="card-head"><h2>Recent link activity</h2><a href="/admin/audit" class="small">View all</a></div>
+    {% if recent %}
+    <ul class="feed">
+      {% for e in recent %}
+      <li>
+        <span class="tag">{{ e.action }}</span>
+        <span>{{ person_link(people, e.person_id) }} <span class="muted">by {{ e.actor }}</span></span>
+        <time class="muted small" title="{{ e.occurred_at|dt }} UTC">{{ e.occurred_at|ago }}</time>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty("No link events yet.") }}{% endif %}
+  </section>
+</div>
+{% endblock %}

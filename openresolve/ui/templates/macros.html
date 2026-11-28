@@ -1,0 +1,46 @@
+{% macro assurance(level) -%}
+{%- set lv = level|ev -%}
+{%- if lv == "A3" -%}<span class="badge b-a3" title="A3: asserted by the provider (SAML / IdP-managed email)">A3 · Provider-asserted</span>
+{%- elif lv == "A2" -%}<span class="badge b-a2" title="A2: the person proved ownership via OAuth">A2 · Self-claimed (OAuth)</span>
+{%- elif lv == "A1" -%}<span class="badge b-a1" title="A1: linked manually by an admin with a justification">A1 · Admin manual</span>
+{%- elif lv == "A0" -%}<span class="badge b-a0" title="A0: heuristic only, never a link">A0 · Suggestion</span>
+{%- else -%}<span class="muted">—</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro status(s) -%}
+{%- set v = s|ev -%}
+<span class="badge s-{{ v }}">{{ v|capitalize }}</span>
+{%- endmacro %}
+
+{% macro id_state(i) -%}
+{%- if i.revoked_at -%}<span class="badge s-revoked">Revoked</span>
+{%- elif (i.state|ev) == "frozen" -%}<span class="badge s-frozen" title="In conflict: excluded from resolve until an admin decides">Frozen</span>
+{%- else -%}<span class="badge s-active">Active</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro link_cell(i) -%}
+{%- if i -%}
+<div class="linkcell"><span class="handle">{{ i.handle or i.external_id }}</span>
+{{ assurance(i.assurance) }}{% if (i.state|ev) == "frozen" %} <span class="badge s-frozen">Frozen</span>{% endif %}</div>
+{%- else -%}<span class="muted">Not linked</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro csrf_field() -%}<input type="hidden" name="csrf" value="{{ csrf }}">{%- endmacro %}
+
+{% macro person_link(people, pid) -%}
+{%- if pid and pid in people -%}<a href="/admin/people/{{ pid }}">{{ people[pid].display_name or pid[:8] }}</a>
+{%- elif pid -%}<code>{{ pid[:8] }}</code>{%- else -%}<span class="muted">—</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro pagination(pager, base, qs="") -%}
+{%- if pager.pages > 1 -%}
+<nav class="pager" aria-label="Pagination">
+  {%- set sep = "&" if qs else "" -%}
+  {% if pager.page > 1 %}<a class="btn btn-ghost btn-sm" href="{{ base }}?{{ qs }}{{ sep }}page={{ pager.page - 1 }}">← Newer</a>{% else %}<span class="btn btn-ghost btn-sm disabled">← Newer</span>{% endif %}
+  <span class="muted">Page {{ pager.page }} of {{ pager.pages }} · {{ pager.total }} rows</span>
+  {% if pager.page < pager.pages %}<a class="btn btn-ghost btn-sm" href="{{ base }}?{{ qs }}{{ sep }}page={{ pager.page + 1 }}">Older →</a>{% else %}<span class="btn btn-ghost btn-sm disabled">Older →</span>{% endif %}
+</nav>
+{%- elif pager.total -%}<p class="muted small pager">{{ pager.total }} row{{ "s" if pager.total != 1 }}</p>{%- endif -%}
+{%- endmacro %}
+
+{% macro empty(text) -%}<div class="empty">{{ text }}</div>{%- endmacro %}

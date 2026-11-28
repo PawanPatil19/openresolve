@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "macros.html" import assurance, id_state, csrf_field with context %}
+{% block title %}Revoke link{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/admin/people">People</a> <span aria-hidden="true">/</span> <a href="/admin/people/{{ p.person_id }}">{{ p.display_name or p.person_id[:8] }}</a> <span aria-hidden="true">/</span> <span>Revoke link</span></nav>
+<header class="page-head"><div><h1>Revoke {{ i.provider|plabel }} link?</h1></div></header>
+<section class="card danger-card">
+  <dl class="kv">
+    <dt>Person</dt><dd><a href="/admin/people/{{ p.person_id }}">{{ p.display_name or p.person_id }}</a></dd>
+    <dt>Account</dt><dd><span class="handle">{{ i.handle or "—" }}</span> <span class="mono small muted">{{ i.tenant }} · {{ i.external_id }}</span></dd>
+    <dt>Assurance</dt><dd>{{ assurance(i.assurance) }} <span class="small muted">{{ (i.link_method|ev).replace("_", " ") }}</span></dd>
+    <dt>State</dt><dd>{{ id_state(i) }}</dd>
+  </dl>
+  {% if i.revoked_at %}
+  <p class="muted">This link was already revoked on {{ i.revoked_at|dt }}.</p>
+  {% else %}
+  <p>Resolve calls for this account stop returning {{ p.display_name or "this person" }} immediately, and an
+    <code>identity.revoked</code> event is emitted. <strong>The person will be notified.</strong></p>
+  <form method="post" action="/admin/people/{{ p.person_id }}/identities/{{ i.identity_id }}/revoke" class="stack narrow">
+    {{ csrf_field() }}
+    <label>Reason <textarea name="reason" rows="2" required placeholder="Why is this link being removed?"></textarea></label>
+    <div class="row">
+      <button class="btn btn-danger" type="submit">Revoke link</button>
+      <a class="btn btn-ghost" href="/admin/people/{{ p.person_id }}">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,1 +1,153 @@
-# openresolve
+# OpenResolve
+
+**Identity resolution for bots and AI agents.** It answers one question safely: *"who is this person in that tool?"*
+
+For example: CI fails for GitHub user `5000`, so which Slack user should get the DM? The answer comes from IdP-sourced people linked to their GitHub and Slack accounts on **immutable IDs**. Every link carries an **assurance level**, and the answer is served through a **purpose-scoped, quota-limited, audited** API.
+
+See [PRODUCT.md](PRODUCT.md) for the product analysis and positioning, and [CONTRACTS.md](CONTRACTS.md) for the module boundaries.
+
+## Quick start (SQLite, about 1 minute)
+
+```bash
+pip install -e ".[dev]"
+python -m openresolve.seed                 # demo company: 12 people, mock GitHub + Slack
+uvicorn openresolve.main:app --port 8000
+```
+
+- Admin console: http://localhost:8000/admin (token: `dev-admin-token`)
+- API docs: http://localhost:8000/docs
+
+To resolve someone the way the CI notifier does:
+
+```bash
+curl -s localhost:8000/v1/resolve \
+  -H 'Authorization: Bearer dev-ci-notifier-token' -H 'Content-Type: application/json' \
+  -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification"}'
+# {"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}
+
+python examples/ci_notifier.py --actor-id 1001 --repo acme/api --run-id 42   # dry-run DM
+```
+
+To use Postgres instead, run `docker compose up`.
+
+Tests: `python -m pytest -q`
+
+## How it works
+
+| Piece | Where |
+|---|---|
+| IdP lifecycle (SCIM 2.0 `/scim/v2/Users`) | `openresolve/api/scim.py`, `openresolve/services/lifecycle.py` |
+| Provider sync (mock GitHub + Slack; real clients plug into the same protocol) | `openresolve/providers/`, `openresolve/services/sync.py` |
+| Linking: A3 provider-asserted, A2 self-claim OAuth, A1 admin + justification, A0 suggestions only | `openresolve/services/linking.py`, `openresolve/api/selfservice.py` |
+| Conflicts: a second claim on an account freezes the link and goes to a queue | `openresolve/services/linking.py` |
+| Resolve API `/v1/resolve`, `/v1/resolve:batch` | `openresolve/api/resolve.py`, `openresolve/services/resolver.py` |
+| Client scopes, purposes, min assurance, quotas | `config/clients.yaml`, `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
+| Audit: `link_event`, `access_log`, outbox events, person notifications | `openresolve/services/audit.py` |
+| Admin console: people, identities, unmapped/conflict queues, audit | `openresolve/ui/` |
+
+### Security properties
+
+- Not-found and not-permitted return the same `404 {"detail":"not_found"}`, so clients can't enumerate the directory.
+- A request may raise the client's assurance floor but never lower it.
+- Frozen, revoked, suspended and deprovisioned records are never resolvable.
+- Emails are stored only as a keyed HMAC (for matching) and encrypted ciphertext.
+- Deprovisioning revokes every link, emits `person.deprovisioned`, and dismisses open suggestions.
+
+## Providers
+
+Sync pulls accounts from each enabled provider (`OPENRESOLVE_PROVIDERS`, default `github,slack,google,microsoft`). `OPENRESOLVE_PROVIDER_MODE=mock` (the default) serves the fixtures in `openresolve/providers/fixtures.json`. `OPENRESOLVE_PROVIDER_MODE=live` calls the real APIs. You can switch one provider at a time with `OPENRESOLVE_PROVIDER_MODE_<NAME>`, for example `OPENRESOLVE_PROVIDER_MODE_SLACK=live`. If a live provider is missing a credential, its sync is aborted with a `ConfigError` that names the env var, and the other providers still sync. If a live listing fails part-way (HTTP error, `ok:false`, GraphQL `errors`, 429 retries used up), that provider's sync is aborted before anything is written. A partial listing never marks accounts deleted or revokes links.
+
+| Provider | Env vars | Account id (`external_id`) | Required scopes / permissions |
+|---|---|---|---|
+| GitHub (`live_github.py`, GraphQL v4) | `OPENRESOLVE_GITHUB_ORG`, `OPENRESOLVE_GITHUB_TOKEN`, `OPENRESOLVE_GITHUB_API_URL` (GHES: `https://host/api/v3`, GraphQL goes to `https://host/api/graphql`) | `databaseId` (never the login or email) | Token with `read:org`, plus `admin:org` to read SAML external identities. Or a GitHub App installation token with Members: read |
+| Slack (`live_slack.py`, `users.list`) | `OPENRESOLVE_SLACK_TEAM`, `OPENRESOLVE_SLACK_BOT_TOKEN`, `OPENRESOLVE_SLACK_API_URL` | user `id` | Bot scopes `users:read`, `users:read.email` |
+| Google Workspace (`live_google.py`, Admin SDK Directory) | `OPENRESOLVE_GOOGLE_TENANT` (primary domain), `OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN` | user `id` (= OIDC `sub`) | `https://www.googleapis.com/auth/admin.directory.user.readonly`, through a service account with domain-wide delegation that impersonates an admin |
+| Microsoft Entra ID (`live_microsoft.py`, Graph `/users`) | `OPENRESOLVE_MICROSOFT_TENANT` (tenant id), `OPENRESOLVE_MICROSOFT_CLIENT_ID`, `OPENRESOLVE_MICROSOFT_CLIENT_SECRET`, `OPENRESOLVE_GRAPH_API_URL` | object `id` (= OIDC `oid`) | `User.Read.All` **application** permission with admin consent (client-credentials flow) |
+
+A3 rules for these providers:
+
+- **Slack:** the profile email is trusted only when Slack is provisioned from the IdP, because otherwise people can edit their own email. Even then it is trusted only for full members of the team. Guests, Slack Connect users and users from other teams are synced with no email.
+- **Google and Microsoft:** the directory email (Google `primaryEmail`; Entra `mail`, members only, never guests) must match exactly one active person. If `OPENRESOLVE_IDP_ISSUER` is the Google issuer, or the Entra issuer for that tenant, the account id is also matched against the person's IdP subject. For Entra, that subject must be the `oid`.
+- **Suspended or blocked accounts:** a suspended Workspace account or a disabled Entra account is still the same person's account, so its link is kept. Only an account that has disappeared from the listing is treated as deleted.
+
+## Person SSO and self-service linking
+
+People sign in at `/me` with your IdP (OIDC authorization code + PKCE + nonce). `/me` shows their linked accounts,
+link history and which tools resolved them, and lets them link GitHub, Google (Workspace or personal Gmail) and
+Microsoft (Entra work accounts or personal Outlook / M365) as **A2** self-claims, or remove their own A2 links.
+Accounts are keyed on immutable ids (GitHub `id`, Google `sub`, Microsoft `oid`), never on email.
+
+Set `OPENRESOLVE_BASE_URL` to the public URL of this service (e.g. `https://openresolve.example.com`) and `OPENRESOLVE_DEV_MODE=0`.
+Register these redirect URIs with each provider:
+
+| Flow | Redirect URI |
+|---|---|
+| Person sign-in (your IdP) | `{OPENRESOLVE_BASE_URL}/me/callback` |
+| Link GitHub / Google / Microsoft | `{OPENRESOLVE_BASE_URL}/me/link/github/callback`, `.../me/link/google/callback`, `.../me/link/microsoft/callback` |
+
+**Sign-in IdP (Okta or any OIDC provider).** Create an OIDC web app (authorization code, PKCE) and set
+`OPENRESOLVE_OIDC_ISSUER` (e.g. `https://acme.okta.com` or `https://acme.okta.com/oauth2/default`),
+`OPENRESOLVE_OIDC_CLIENT_ID`, `OPENRESOLVE_OIDC_CLIENT_SECRET`, optionally `OPENRESOLVE_OIDC_SCOPES` (default `openid email profile`).
+`OPENRESOLVE_OIDC_SUBJECT_CLAIM` (default `sub`) names the ID-token claim that equals the SCIM `externalId` stored as
+`person.idp_subject`; `OPENRESOLVE_IDP_ISSUER` must match the issuer your SCIM people were created under. Only `active`
+people can sign in. Entra ID or Google Workspace work too as the sign-in IdP: use
+`https://login.microsoftonline.com/<tenant-id>/v2.0` or `https://accounts.google.com` as the issuer. A multi-tenant
+Entra issuer (`/common`, `/organizations`) is refused for sign-in unless `OPENRESOLVE_OIDC_ALLOWED_TENANTS` lists the
+tenant ids (`tid`) that may sign in.
+
+**GitHub.** Create a GitHub OAuth app (scope `read:user` is requested) and set `OPENRESOLVE_GITHUB_OAUTH_CLIENT_ID`,
+`OPENRESOLVE_GITHUB_OAUTH_CLIENT_SECRET`. Links use tenant `OPENRESOLVE_GITHUB_ORG`.
+
+**Google (Workspace and personal Gmail).** In Google Cloud, create an OAuth client of type *Web application*
+(external user type if personal Gmail accounts must link) and set `OPENRESOLVE_GOOGLE_OAUTH_CLIENT_ID`,
+`OPENRESOLVE_GOOGLE_OAUTH_CLIENT_SECRET`. The email must be verified. Tenant is the Workspace domain (`hd`), or `consumer`.
+
+**Microsoft (Entra ID and personal Outlook / M365).** Register an app in Entra ID with *Accounts in any
+organizational directory and personal Microsoft accounts* (it signs in via the `common` endpoint) and a Web redirect
+URI, then set `OPENRESOLVE_MICROSOFT_CLIENT_ID`, `OPENRESOLVE_MICROSOFT_CLIENT_SECRET`. The issuer is checked against the token's
+`tid`; tenant is `tid` (personal accounts: `9188040d-6c67-4c5b-b112-36a304b66dad`).
+
+**Local dev.** With `OPENRESOLVE_DEV_MODE=1` and no `OPENRESOLVE_OIDC_ISSUER`, `/me/login` is a labelled DEV page to pick any
+active person, and a provider without a client id shows a labelled stub page to type the account id. With
+`OPENRESOLVE_DEV_MODE=0`, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return `503` instead.
+
+The link `state` is signed, expires after 10 minutes, is bound to the session person and to an HttpOnly cookie
+(which also holds the PKCE verifier and nonce), and is single-use.
+
+## Stubbed in this MVP
+
+| Stub | Production path |
+|---|---|
+| Static dev bearer tokens per client | Workload OIDC (GitHub Actions, GKE). The seam is the `Authenticator` class in `policy.py` |
+| Mock providers loaded from `openresolve/providers/fixtures.json` (the default, `OPENRESOLVE_PROVIDER_MODE=mock`) | Live clients for GitHub, Slack, Google Workspace and Microsoft Entra are built in (see [Providers](#providers)). Still missing: minting the Google token from a service account inside the service, and webhook/event-driven sync instead of polling |
+| Dev login page and stub link pages when SSO / OAuth clients are unset (`OPENRESOLVE_DEV_MODE=1` only) | Real OIDC SSO + GitHub / Google / Microsoft OAuth, see [Person SSO and self-service linking](#person-sso-and-self-service-linking) |
+| Fernet with a dev key | KMS envelope encryption |
+| Outbox table | Drained to Pub/Sub or webhooks |
+| In-process quotas | Redis/Postgres for multiple replicas |
+| YAML policy | OPA/Cedar |
+
+## Status and known gaps
+
+OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
+
+**Security / deployment**
+- Resolve clients authenticate with static dev bearer tokens. Workload OIDC (GitHub Actions, GKE) is designed but not built (`Authenticator` seam in `policy.py`).
+- With `OPENRESOLVE_DEV_MODE=0` the app refuses to start while any secret still has its public dev default. Dev mode is on by default, so turn it off anywhere real.
+- Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
+- The admin console uses one shared admin token. It has no admin SSO, no per-admin identity, no rate limit on login, and no dual approval for manual links.
+- PII encryption uses a local Fernet key. KMS envelope encryption is not wired.
+- 401 and 422 resolve requests are not written to `access_log`.
+
+**Data correctness**
+- Slack emails are trusted as A3 on the assumption that Slack is provisioned from your IdP. Nothing verifies that.
+- Sync refuses to revoke when more than 20% of known accounts vanish in one run. A smaller but still wrong listing (e.g. a scoped delegated admin) can still revoke links.
+- GitHub Enterprise Server: sync works, but the self-service link flow still sends people to github.com.
+
+**Not built yet**
+- MCP tool for AI agents (the planned wedge), revoke events published from the outbox (Pub/Sub or webhooks), Jira / PagerDuty / GitLab providers, a Backstage plugin, OPA/Cedar policy, multi-tenant hosting.
+
+See [PRODUCT.md](PRODUCT.md) for the product reasoning.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

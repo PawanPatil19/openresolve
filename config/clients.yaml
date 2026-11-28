@@ -1,0 +1,20 @@
+# Registered resolve clients. Policy in Git, reviewed via PR.
+# MVP auth: static dev bearer tokens (dev_token). Production: workload OIDC (GitHub Actions / GKE).
+clients:
+  - id: ci-notifier
+    dev_token: dev-ci-notifier-token
+    purposes: [ci-failure-notification]
+    allow:
+      - { from: github, to: slack }
+      - { from: github, to: microsoft }   # orgs on Outlook / Teams
+      - { from: github, to: google }      # orgs on Gmail / Chat
+    min_assurance: A2
+    quota: { per_minute: 600 }
+
+  - id: cve-agent
+    dev_token: dev-cve-agent-token
+    purposes: [vuln-owner-lookup]
+    allow:
+      - { from: github, to: slack }
+    min_assurance: A3
+    quota: { per_minute: 60 }

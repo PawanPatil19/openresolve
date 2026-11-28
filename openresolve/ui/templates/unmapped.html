@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "macros.html" import assurance, person_link, csrf_field, pagination, empty with context %}
+{% block title %}Unmapped{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>Unmapped queue</h1><p class="muted">Provider accounts with no live link, and heuristic suggestions awaiting review.</p></div>
+</header>
+<nav class="tabs" aria-label="Provider">
+  <a href="/admin/queues/unmapped" class="{{ 'active' if not provider }}">All</a>
+  {% for prov in providers %}<a href="/admin/queues/unmapped?provider={{ prov }}" class="{{ 'active' if provider == prov }}">{{ prov|plabel }}</a>{% endfor %}
+</nav>
+
+<section class="card flush">
+  <div class="card-head pad"><h2>Suggestions {{ assurance("A0") }}</h2></div>
+  <p class="notice pad-x"><strong>Suggestions are heuristics</strong> (name, email-like handle, etc.) and are <strong>never auto-linked</strong>.
+    Accepting one creates an <strong>A1 admin manual</strong> link with your reason, and the person is notified.</p>
+  {% if suggestions %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Person</th><th>Account</th><th>Score</th><th>Why</th><th class="actions-col">Decision</th></tr></thead>
+    <tbody>
+    {% for s in suggestions %}
+      <tr>
+        <td>{{ person_link(people, s.person_id) }}</td>
+        <td><span class="strong">{{ s.provider|plabel }}</span> {{ acct_handles.get((s.provider, s.tenant, s.external_id)) or "" }}
+          <div class="mono small muted">{{ s.tenant }}:{{ s.external_id }}</div></td>
+        <td><span class="score{{ ' score-hi' if s.score >= 80 else (' score-lo' if s.score < 50) }}">{{ s.score }}</span></td>
+        <td class="small">{{ s.reason }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/suggestions/{{ s.id }}/accept" class="inline-form">
+            {{ csrf_field() }}
+            <input name="reason" required placeholder="Reason (required)" aria-label="Reason for accepting">
+            <button class="btn btn-sm btn-primary" type="submit">Accept as A1</button>
+          </form>
+          <form method="post" action="/admin/suggestions/{{ s.id }}/dismiss" class="inline-form">
+            {{ csrf_field() }}
+            <button class="btn btn-sm btn-ghost" type="submit">Dismiss</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("No open suggestions.") }}{% endif %}
+</section>
+
+<section class="card flush">
+  <div class="card-head pad"><h2>Unlinked provider accounts</h2></div>
+  <p class="small muted pad-x">Not deleted, not bots, and no live link. Link one from the person's page with "Add manual link" once you have confirmed ownership.</p>
+  {% if accounts %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Provider</th><th>Handle</th><th>Display name</th><th>Tenant</th><th>External ID</th><th>SAML</th><th>Last seen</th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td class="strong">{{ a.provider|plabel }}</td>
+        <td>{{ a.handle or "—" }}</td>
+        <td>{{ a.display_name or "—" }}</td>
+        <td class="mono small">{{ a.tenant }}</td>
+        <td class="mono small">{{ a.external_id }}</td>
+        <td class="small">{{ "yes" if a.saml_name_id else "—" }}</td>
+        <td class="small nowrap" title="{{ a.last_seen_at|dt }} UTC">{{ a.last_seen_at|ago }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("Every provider account is linked.") }}{% endif %}
+</section>
+{{ pagination(pager, "/admin/queues/unmapped", "provider=" ~ provider if provider else "") }}
+{% endblock %}

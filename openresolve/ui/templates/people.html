@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "macros.html" import status, link_cell, pagination, empty with context %}
+{% block title %}People{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>People</h1><p class="muted">Sourced from the IdP via SCIM. Linked identities and their assurance.</p></div>
+</header>
+<form class="filters" method="get" action="/admin/people" role="search">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search by display name" aria-label="Search by display name">
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    {% for s in statuses %}<option value="{{ s }}"{{ " selected" if s == status }}>{{ s|capitalize }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">Filter</button>
+  {% if q or status %}<a class="btn btn-ghost" href="/admin/people">Clear</a>{% endif %}
+</form>
+<div class="card flush">
+{% if items %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Name</th><th>Status</th><th>GitHub</th><th>Slack</th></tr></thead>
+  <tbody>
+  {% for it in items %}
+    <tr>
+      <td><a class="strong" href="/admin/people/{{ it.p.person_id }}">{{ it.p.display_name or "(no name)" }}</a></td>
+      <td>{{ status(it.p.status) }}</td>
+      <td>{{ link_cell(it.links.github) }}</td>
+      <td>{{ link_cell(it.links.slack) }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}{{ empty("No people match these filters.") }}{% endif %}
+</div>
+{% set qs = ("q=" ~ q|urlencode if q else "") ~ (("&" if q else "") ~ "status=" ~ status if status else "") %}
+{{ pagination(pager, "/admin/people", qs) }}
+{% endblock %}

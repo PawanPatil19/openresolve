@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "macros.html" import person_link, pagination, empty with context %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Audit log</h1><p class="muted">Append-only. Newest first.</p></div></header>
+<nav class="tabs" aria-label="Log">
+  <a href="/admin/audit?tab=links" class="{{ 'active' if tab == 'links' }}">Link events</a>
+  <a href="/admin/audit?tab=access" class="{{ 'active' if tab == 'access' }}">Resolve access log</a>
+</nav>
+<form class="filters" method="get" action="/admin/audit">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  {% if tab == "links" %}
+  <input type="search" name="actor" value="{{ f.actor }}" placeholder="Actor contains…" aria-label="Actor">
+  <select name="action" aria-label="Action">
+    <option value="">Any action</option>
+    {% for a in actions %}<option value="{{ a }}"{{ " selected" if a == f.action }}>{{ a }}</option>{% endfor %}
+  </select>
+  {% else %}
+  <select name="client_id" aria-label="Client">
+    <option value="">Any client</option>
+    {% for c in clients %}<option value="{{ c }}"{{ " selected" if c == f.client_id }}>{{ c }}</option>{% endfor %}
+  </select>
+  <select name="result" aria-label="Result">
+    <option value="">Any result</option>
+    {% for r in results %}<option value="{{ r }}"{{ " selected" if r == f.result }}>{{ r }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <button class="btn" type="submit">Filter</button>
+  {% if f.actor or f.action or f.client_id or f.result %}<a class="btn btn-ghost" href="/admin/audit?tab={{ tab }}">Clear</a>{% endif %}
+</form>
+<div class="card flush">
+{% if rows %}
+<div class="table-wrap">
+<table>
+  {% if tab == "links" %}
+  <thead><tr><th>#</th><th>When (UTC)</th><th>Action</th><th>Person</th><th>Actor</th><th>Reason</th></tr></thead>
+  <tbody>
+  {% for e in rows %}
+    <tr><td class="muted small">{{ e.event_id }}</td><td class="small nowrap">{{ e.occurred_at|dt }}</td><td><span class="tag">{{ e.action }}</span></td>
+      <td>{{ person_link(people, e.person_id) }}</td><td class="small">{{ e.actor }}</td><td class="small">{{ e.reason or "" }}</td></tr>
+  {% endfor %}
+  </tbody>
+  {% else %}
+  <thead><tr><th>#</th><th>When (UTC)</th><th>Client</th><th>Purpose</th><th>Lookup</th><th>Person</th><th>Result</th></tr></thead>
+  <tbody>
+  {% for a in rows %}
+    <tr><td class="muted small">{{ a.id }}</td><td class="small nowrap">{{ a.occurred_at|dt }}</td><td class="strong small">{{ a.client_id }}</td><td class="small">{{ a.purpose }}</td>
+      <td class="mono small">{{ a.subject_ref }}</td><td>{{ person_link(people, a.person_id) }}</td><td><span class="badge r-{{ a.result }}">{{ a.result }}</span></td></tr>
+  {% endfor %}
+  </tbody>
+  {% endif %}
+</table>
+</div>
+{% else %}{{ empty("No entries match.") }}{% endif %}
+</div>
+{{ pagination(pager, "/admin/audit", qs) }}
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "me/base.html" %}
+{% block title %}Link {{ label }} (dev stub){% endblock %}
+{% block content %}
+<section class="card me-narrow">
+  <h1>Link {{ label }} <span class="badge b-a1">DEV STUB · no real OAuth</span></h1>
+  <p class="notice">Development only: no {{ label }} OAuth client is configured. In production you would now be sent
+    to {{ label }} to sign in, and {{ label }} would tell us your account's immutable id. Type it here instead.
+    The link is still made for <strong>you</strong> ({{ person.display_name or person.person_id[:8] }}) through the
+    same callback and state checks.</p>
+  <form method="get" action="/me/link/{{ provider }}/callback" class="stack">
+    <input type="hidden" name="state" value="{{ state }}">
+    <label>{{ d.id_label }} <input name="dev_id" required autofocus></label>
+    <label>{{ d.handle_label }} <input name="dev_handle"></label>
+    {% if provider != "github" %}
+    <label>Tenant <input name="dev_tenant" value="{{ d.tenant }}"><span class="hint">{{ d.tenant_hint }}</span></label>
+    {% else %}
+    <p class="muted small">Tenant (GitHub org): <code>{{ d.tenant }}</code></p>
+    {% endif %}
+    <div class="row"><button class="btn btn-primary" type="submit">Authorize (stub)</button>
+      <a class="btn btn-ghost" href="/me">Cancel</a></div>
+  </form>
+</section>
+{% endblock %}

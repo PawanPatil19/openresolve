@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "macros.html" import assurance, status, csrf_field with context %}
+{% block title %}Deprovision {{ p.display_name or "person" }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/admin/people">People</a> <span aria-hidden="true">/</span> <a href="/admin/people/{{ p.person_id }}">{{ p.display_name or p.person_id[:8] }}</a> <span aria-hidden="true">/</span> <span>Deprovision</span></nav>
+<header class="page-head"><div><h1>Deprovision {{ p.display_name or "(no name)" }}?</h1></div></header>
+<section class="card danger-card">
+  <p>This sets the person to <strong>deprovisioned</strong>, revokes <strong>all {{ live|length }} live link{{ "s" if live|length != 1 }}</strong>,
+    dismisses open suggestions and emits a <code>person.deprovisioned</code> event. Resolve calls for this person will return not-found.
+    Normally the IdP does this via SCIM; use this only when that is not possible.</p>
+  {% if live %}
+  <ul class="feed">{% for i in live %}<li><span class="tag">{{ i.provider|plabel }}</span><span>{{ i.handle or i.external_id }}</span>{{ assurance(i.assurance) }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if (p.status|ev) == "deprovisioned" %}
+  <p class="muted">Already deprovisioned.</p>
+  {% else %}
+  <form method="post" action="/admin/people/{{ p.person_id }}/deprovision" class="stack narrow">
+    {{ csrf_field() }}
+    <label>Reason <textarea name="reason" rows="2" required placeholder="e.g. Left the company, IdP sync broken (INC-123)"></textarea></label>
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand all links will be revoked.</label>
+    <div class="row">
+      <button class="btn btn-danger" type="submit">Deprovision</button>
+      <a class="btn btn-ghost" href="/admin/people/{{ p.person_id }}">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,33 @@
+[project]
+name = "openresolve"
+version = "0.1.0"
+description = "Identity resolution for bots and AI agents: resolve a person across GitHub, Slack and your IdP, safely."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "sqlalchemy>=2.0",
+  "jinja2>=3.1",
+  "python-multipart>=0.0.9",
+  "pyyaml>=6.0",
+  "cryptography>=42",
+  "httpx>=0.27",
+  "pyjwt[crypto]>=2.8",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["openresolve*"]
+
+[tool.setuptools.package-data]
+openresolve = ["ui/templates/*", "ui/templates/me/*", "ui/static/*", "providers/*.json"]

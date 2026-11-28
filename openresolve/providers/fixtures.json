@@ -1,0 +1,414 @@
+{
+  "_comment": "Mock company 'Acme'. idp_users are pushed via SCIM; github/slack are what the provider APIs would return. GitHub saml_name_id == IdP subject (externalId) for SAML-linked members. google = Workspace Directory users (id = Google account id = OIDC sub); microsoft = Entra users (id = object id = OIDC oid; guests carry no verified_email).",
+  "idp_users": [
+    {
+      "externalId": "00u1alice",
+      "givenName": "Alice",
+      "familyName": "Chen",
+      "email": "alice.chen@acme.example"
+    },
+    {
+      "externalId": "00u2bob",
+      "givenName": "Bob",
+      "familyName": "Martinez",
+      "email": "bob.martinez@acme.example"
+    },
+    {
+      "externalId": "00u3carol",
+      "givenName": "Carol",
+      "familyName": "Okafor",
+      "email": "carol.okafor@acme.example"
+    },
+    {
+      "externalId": "00u4dan",
+      "givenName": "Dan",
+      "familyName": "Kowalski",
+      "email": "dan.kowalski@acme.example"
+    },
+    {
+      "externalId": "00u5erin",
+      "givenName": "Erin",
+      "familyName": "Walsh",
+      "email": "erin.walsh@acme.example"
+    },
+    {
+      "externalId": "00u6farid",
+      "givenName": "Farid",
+      "familyName": "Haddad",
+      "email": "farid.haddad@acme.example"
+    },
+    {
+      "externalId": "00u7grace",
+      "givenName": "Grace",
+      "familyName": "Liu",
+      "email": "grace.liu@acme.example"
+    },
+    {
+      "externalId": "00u8hiro",
+      "givenName": "Hiro",
+      "familyName": "Tanaka",
+      "email": "hiro.tanaka@acme.example"
+    },
+    {
+      "externalId": "00u9ines",
+      "givenName": "Ines",
+      "familyName": "Duarte",
+      "email": "ines.duarte@acme.example"
+    },
+    {
+      "externalId": "00u10jamal",
+      "givenName": "Jamal",
+      "familyName": "Wright",
+      "email": "jamal.wright@acme.example"
+    },
+    {
+      "externalId": "00u11kofi",
+      "givenName": "Kofi",
+      "familyName": "Mensah",
+      "email": "kofi.mensah@acme.example"
+    },
+    {
+      "externalId": "00u12lena",
+      "givenName": "Lena",
+      "familyName": "Novak",
+      "email": "lena.novak@acme.example"
+    }
+  ],
+  "github": [
+    {
+      "external_id": "1001",
+      "handle": "alicec",
+      "display_name": "Alice Chen",
+      "saml_name_id": "00u1alice"
+    },
+    {
+      "external_id": "1002",
+      "handle": "bmartinez",
+      "display_name": "Bob Martinez",
+      "saml_name_id": "00u2bob"
+    },
+    {
+      "external_id": "1003",
+      "handle": "carol-ok",
+      "display_name": "Carol Okafor",
+      "saml_name_id": "00u3carol"
+    },
+    {
+      "external_id": "1004",
+      "handle": "dkowal-dev",
+      "display_name": "Dan Kowalski",
+      "verified_email": "1004+dkowal-dev@users.noreply.github.com"
+    },
+    {
+      "external_id": "1005",
+      "handle": "erinw",
+      "display_name": "Erin Walsh",
+      "saml_name_id": "00u5erin"
+    },
+    {
+      "external_id": "1006",
+      "handle": "fhx",
+      "display_name": "",
+      "verified_email": "1006+fhx@users.noreply.github.com"
+    },
+    {
+      "external_id": "1007",
+      "handle": "gliu",
+      "display_name": "Grace Liu",
+      "saml_name_id": "00u7grace"
+    },
+    {
+      "external_id": "1008",
+      "handle": "tanaka-h-personal",
+      "display_name": "",
+      "verified_email": "1008+tanaka-h-personal@users.noreply.github.com"
+    },
+    {
+      "external_id": "1009",
+      "handle": "ines-d",
+      "display_name": "Ines Duarte",
+      "saml_name_id": "00u9ines"
+    },
+    {
+      "external_id": "1010",
+      "handle": "jwright",
+      "display_name": "Jamal Wright",
+      "saml_name_id": "00u10jamal"
+    },
+    {
+      "external_id": "1011",
+      "handle": "kmensah",
+      "display_name": "Kofi Mensah",
+      "saml_name_id": "00u11kofi"
+    },
+    {
+      "external_id": "1012",
+      "handle": "lnovak",
+      "display_name": "Lena Novak",
+      "saml_name_id": "00u12lena"
+    },
+    {
+      "external_id": "1900",
+      "handle": "acme-ci-bot",
+      "display_name": "Acme CI",
+      "is_bot": true
+    },
+    {
+      "external_id": "1013",
+      "handle": "old-contractor",
+      "display_name": "Old Contractor",
+      "deleted": true
+    }
+  ],
+  "slack": [
+    {
+      "external_id": "U0ALICE",
+      "handle": "alice",
+      "display_name": "Alice Chen",
+      "verified_email": "alice.chen@acme.example"
+    },
+    {
+      "external_id": "U0BOB",
+      "handle": "bob.m",
+      "display_name": "Bob Martinez",
+      "verified_email": "Bob.Martinez@acme.example"
+    },
+    {
+      "external_id": "U0CAROL",
+      "handle": "carol",
+      "display_name": "Carol Okafor",
+      "verified_email": "carol.okafor@acme.example"
+    },
+    {
+      "external_id": "U0DAN",
+      "handle": "dan",
+      "display_name": "Dan Kowalski",
+      "verified_email": "dan.kowalski@acme.example"
+    },
+    {
+      "external_id": "U0ERIN",
+      "handle": "erin",
+      "display_name": "Erin Walsh",
+      "verified_email": "erin.walsh@acme.example"
+    },
+    {
+      "external_id": "U0FARID",
+      "handle": "farid",
+      "display_name": "Farid Haddad",
+      "verified_email": "farid.haddad@acme.example"
+    },
+    {
+      "external_id": "U0GRACE",
+      "handle": "grace",
+      "display_name": "Grace Liu",
+      "verified_email": "grace.liu@acme.example"
+    },
+    {
+      "external_id": "U0HIRO",
+      "handle": "hiro",
+      "display_name": "Hiro Tanaka",
+      "verified_email": "hiro.tanaka@acme.example"
+    },
+    {
+      "external_id": "U0INES",
+      "handle": "ines",
+      "display_name": "Ines Duarte",
+      "verified_email": "ines.duarte@acme.example"
+    },
+    {
+      "external_id": "U0JAMAL",
+      "handle": "jamal",
+      "display_name": "Jamal Wright",
+      "verified_email": "jamal.wright@acme.example"
+    },
+    {
+      "external_id": "U0KOFI",
+      "handle": "kofi",
+      "display_name": "Kofi Mensah",
+      "verified_email": "kofi.mensah@acme.example"
+    },
+    {
+      "external_id": "U0LENA",
+      "handle": "lena",
+      "display_name": "Lena Novak",
+      "verified_email": "lena.novak@acme.example"
+    },
+    {
+      "external_id": "U0GUEST",
+      "handle": "sam.agency",
+      "display_name": "Sam (Agency)",
+      "verified_email": "sam@partner-agency.example"
+    },
+    {
+      "external_id": "U0DEPLOY",
+      "handle": "deploybot",
+      "display_name": "Deploy Bot",
+      "is_bot": true
+    },
+    {
+      "external_id": "U0FORMER",
+      "handle": "pat.former",
+      "display_name": "Pat Former",
+      "verified_email": "pat.former@acme.example",
+      "deleted": true
+    }
+  ],
+  "google": [
+    {
+      "external_id": "108417562309180000001",
+      "handle": "alice.chen@acme.example",
+      "display_name": "Alice Chen",
+      "verified_email": "alice.chen@acme.example"
+    },
+    {
+      "external_id": "108417562309180000002",
+      "handle": "bob.martinez@acme.example",
+      "display_name": "Bob Martinez",
+      "verified_email": "bob.martinez@acme.example"
+    },
+    {
+      "external_id": "108417562309180000003",
+      "handle": "carol.okafor@acme.example",
+      "display_name": "Carol Okafor",
+      "verified_email": "carol.okafor@acme.example"
+    },
+    {
+      "external_id": "108417562309180000004",
+      "handle": "dan.kowalski@acme.example",
+      "display_name": "Dan Kowalski",
+      "verified_email": "dan.kowalski@acme.example"
+    },
+    {
+      "external_id": "108417562309180000005",
+      "handle": "erin.walsh@acme.example",
+      "display_name": "Erin Walsh",
+      "verified_email": "erin.walsh@acme.example"
+    },
+    {
+      "external_id": "108417562309180000006",
+      "handle": "farid.haddad@acme.example",
+      "display_name": "Farid Haddad",
+      "verified_email": "farid.haddad@acme.example"
+    },
+    {
+      "external_id": "108417562309180000007",
+      "handle": "grace.liu@acme.example",
+      "display_name": "Grace Liu",
+      "verified_email": "grace.liu@acme.example"
+    },
+    {
+      "external_id": "108417562309180000008",
+      "handle": "hiro.tanaka@acme.example",
+      "display_name": "Hiro Tanaka",
+      "verified_email": "hiro.tanaka@acme.example"
+    },
+    {
+      "external_id": "108417562309180000009",
+      "handle": "ines.duarte@acme.example",
+      "display_name": "Ines Duarte",
+      "verified_email": "ines.duarte@acme.example"
+    },
+    {
+      "external_id": "108417562309180000010",
+      "handle": "jamal.wright@acme.example",
+      "display_name": "Jamal Wright",
+      "verified_email": "jamal.wright@acme.example"
+    },
+    {
+      "external_id": "108417562309180000011",
+      "handle": "kofi.mensah@acme.example",
+      "display_name": "Kofi Mensah",
+      "verified_email": "kofi.mensah@acme.example"
+    },
+    {
+      "external_id": "108417562309180000012",
+      "handle": "lena.novak@acme.example",
+      "display_name": "Lena Novak",
+      "verified_email": "lena.novak@acme.example"
+    },
+    {
+      "external_id": "108417562309180009901",
+      "handle": "temp.contractor@acme.example",
+      "display_name": "Temp Contractor",
+      "verified_email": "temp.contractor@acme.example"
+    }
+  ],
+  "microsoft": [
+    {
+      "external_id": "6b1e0001-3c2d-4f7a-9e61-0a5c00000001",
+      "handle": "alice.chen@acme.example",
+      "display_name": "Alice Chen",
+      "verified_email": "alice.chen@acme.example"
+    },
+    {
+      "external_id": "6b1e0002-3c2d-4f7a-9e61-0a5c00000002",
+      "handle": "bob.martinez@acme.example",
+      "display_name": "Bob Martinez",
+      "verified_email": "bob.martinez@acme.example"
+    },
+    {
+      "external_id": "6b1e0003-3c2d-4f7a-9e61-0a5c00000003",
+      "handle": "carol.okafor@acme.example",
+      "display_name": "Carol Okafor",
+      "verified_email": "carol.okafor@acme.example"
+    },
+    {
+      "external_id": "6b1e0004-3c2d-4f7a-9e61-0a5c00000004",
+      "handle": "dan.kowalski@acme.example",
+      "display_name": "Dan Kowalski",
+      "verified_email": "dan.kowalski@acme.example"
+    },
+    {
+      "external_id": "6b1e0005-3c2d-4f7a-9e61-0a5c00000005",
+      "handle": "erin.walsh@acme.example",
+      "display_name": "Erin Walsh",
+      "verified_email": "erin.walsh@acme.example"
+    },
+    {
+      "external_id": "6b1e0006-3c2d-4f7a-9e61-0a5c00000006",
+      "handle": "farid.haddad@acme.example",
+      "display_name": "Farid Haddad",
+      "verified_email": "farid.haddad@acme.example"
+    },
+    {
+      "external_id": "6b1e0007-3c2d-4f7a-9e61-0a5c00000007",
+      "handle": "grace.liu@acme.example",
+      "display_name": "Grace Liu",
+      "verified_email": "grace.liu@acme.example"
+    },
+    {
+      "external_id": "6b1e0008-3c2d-4f7a-9e61-0a5c00000008",
+      "handle": "hiro.tanaka@acme.example",
+      "display_name": "Hiro Tanaka",
+      "verified_email": "hiro.tanaka@acme.example"
+    },
+    {
+      "external_id": "6b1e0009-3c2d-4f7a-9e61-0a5c00000009",
+      "handle": "ines.duarte@acme.example",
+      "display_name": "Ines Duarte",
+      "verified_email": "ines.duarte@acme.example"
+    },
+    {
+      "external_id": "6b1e000a-3c2d-4f7a-9e61-0a5c0000000a",
+      "handle": "jamal.wright@acme.example",
+      "display_name": "Jamal Wright",
+      "verified_email": "jamal.wright@acme.example"
+    },
+    {
+      "external_id": "6b1e000b-3c2d-4f7a-9e61-0a5c0000000b",
+      "handle": "kofi.mensah@acme.example",
+      "display_name": "Kofi Mensah"
+    },
+    {
+      "external_id": "6b1e000c-3c2d-4f7a-9e61-0a5c0000000c",
+      "handle": "lena.novak@acme.example",
+      "display_name": "Lena Novak",
+      "verified_email": "lena.novak@acme.example"
+    },
+    {
+      "external_id": "6b1e00ff-3c2d-4f7a-9e61-0a5c000000ff",
+      "handle": "sam_partner-agency.example#EXT#@acmecorp.onmicrosoft.com",
+      "display_name": "Sam (Agency)"
+    }
+  ]
+}

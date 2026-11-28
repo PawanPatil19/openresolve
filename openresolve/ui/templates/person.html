@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% from "macros.html" import assurance, status, id_state, csrf_field, empty with context %}
+{% block title %}{{ p.display_name or "Person" }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/admin/people">People</a> <span aria-hidden="true">/</span> <span>{{ p.display_name or p.person_id[:8] }}</span></nav>
+<header class="page-head">
+  <div>
+    <h1>{{ p.display_name or "(no name)" }} {{ status(p.status) }}</h1>
+    <p class="muted mono small">{{ p.person_id }}</p>
+  </div>
+  {% if (p.status|ev) != "deprovisioned" %}
+  <a class="btn btn-danger-ghost" href="/admin/people/{{ p.person_id }}/deprovision">Deprovision…</a>
+  {% endif %}
+</header>
+
+<section class="card">
+  <h2>Profile</h2>
+  <dl class="kv">
+    <dt>Display name</dt><dd>{{ p.display_name or "—" }}</dd>
+    <dt>Email</dt><dd>{% if email %}<span class="mono">{{ email }}</span> <span class="muted small">(masked)</span>{% else %}<span class="muted">—</span>{% endif %}</dd>
+    <dt>IdP subject</dt><dd class="mono">{{ p.idp_subject }}</dd>
+    <dt>IdP issuer</dt><dd class="mono small">{{ p.idp_issuer }}</dd>
+    <dt>Status</dt><dd>{{ status(p.status) }}</dd>
+    <dt>Created</dt><dd>{{ p.created_at|dt }}</dd>
+  </dl>
+</section>
+
+<section class="card flush">
+  <div class="card-head pad"><h2>Linked identities</h2></div>
+  {% if identities %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Provider</th><th>Tenant · External ID</th><th>Handle</th><th>Method</th><th>Assurance</th><th>State</th><th>Verified</th><th></th></tr></thead>
+    <tbody>
+    {% for i in identities %}
+      <tr class="{{ 'row-dim' if i.revoked_at }}">
+        <td class="strong">{{ i.provider|plabel }}</td>
+        <td class="mono small nowrap"><span class="muted">{{ i.tenant }} ·</span> {{ i.external_id }}</td>
+        <td class="handle">{{ i.handle or "—" }}</td>
+        <td class="small nowrap">{{ (i.link_method|ev).replace("_", " ") }}</td>
+        <td>{{ assurance(i.assurance) }}</td>
+        <td class="nowrap">{{ id_state(i) }}{% if i.revoked_at %}<div class="small muted" title="{{ i.revoked_at|dt }} UTC">{{ i.revoked_at|d }}</div>{% endif %}</td>
+        <td class="small nowrap" title="{{ i.verified_at|dt }} UTC">{{ i.verified_at|d }}</td>
+        <td class="actions">
+          {% if not i.revoked_at %}
+          <a class="btn btn-sm btn-danger-ghost" href="/admin/people/{{ p.person_id }}/identities/{{ i.identity_id }}/revoke">Revoke…</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("No linked identities.") }}{% endif %}
+</section>
+
+{% if (p.status|ev) == "active" %}
+<section class="card">
+  <h2>Add manual link {{ assurance("A1") }}</h2>
+  <p class="notice">Manual links are the lowest assurance. Use them only when the provider cannot assert the link
+    and the person cannot self-claim. <strong>The person will be notified</strong> of this change.</p>
+  <form method="post" action="/admin/people/{{ p.person_id }}/link" class="form-grid">
+    {{ csrf_field() }}
+    <label>Provider
+      <select name="provider" required>
+        {% for prov in providers %}<option value="{{ prov }}">{{ prov|plabel }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Tenant <input name="tenant" placeholder="{{ default_tenants.github }} / {{ default_tenants.slack }}">
+      <span class="hint">Blank = default ({{ default_tenants.github }} for GitHub, {{ default_tenants.slack }} for Slack)</span></label>
+    <label>External ID <input name="external_id" required placeholder="Immutable ID, e.g. 12345 or U0XYZ"></label>
+    <label>Handle <input name="handle" placeholder="Optional display login"></label>
+    <label class="span-2">Justification <textarea name="justification" required rows="2" placeholder="Ticket, evidence, who confirmed it…"></textarea></label>
+    <div class="span-2"><button class="btn btn-primary" type="submit">Add A1 link</button></div>
+  </form>
+</section>
+{% endif %}
+
+{% if suggestions %}
+<section class="card">
+  <h2>Open suggestions</h2>
+  <p class="small muted">Heuristic matches (A0) for this person. Review them in the <a href="/admin/queues/unmapped">unmapped queue</a>.</p>
+  <ul class="feed">{% for s in suggestions %}<li><span class="tag">{{ s.provider }}</span><span class="mono small">{{ s.external_id }}</span><span class="muted small">score {{ s.score }} · {{ s.reason }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section class="card flush">
+  <div class="card-head pad"><h2>Link history</h2></div>
+  {% if history %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>When</th><th>Action</th><th>Actor</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for e in history %}
+      <tr>
+        <td class="small nowrap">{{ e.occurred_at|dt }}</td>
+        <td class="nowrap"><span class="tag">{{ e.action }}</span>{% if e.identity_id in id_handles %} <span class="small muted">{{ id_handles[e.identity_id] }}</span>{% endif %}</td>
+        <td class="small">{{ e.actor }}</td>
+        <td class="small">{{ e.reason or "" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("No link events.") }}{% endif %}
+</section>
+
+<section class="card flush">
+  <div class="card-head pad"><h2>Who resolved this person</h2><span class="muted small">last 100 lookups</span></div>
+  {% if accesses %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>When</th><th>Client</th><th>Purpose</th><th>Lookup</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for a in accesses %}
+      <tr>
+        <td class="small nowrap">{{ a.occurred_at|dt }}</td>
+        <td class="strong small nowrap">{{ a.client_id }}</td>
+        <td class="small">{{ a.purpose }}</td>
+        <td class="mono small">{{ a.subject_ref }}</td>
+        <td><span class="badge r-{{ a.result }}">{{ a.result }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("No client has resolved this person.") }}{% endif %}
+</section>
+{% endblock %}
