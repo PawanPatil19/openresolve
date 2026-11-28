@@ -35,8 +35,7 @@ Python SDK, [PRODUCT.md](PRODUCT.md) for the product analysis and positioning, a
 **From Python** (the SDK depends only on `httpx`):
 
 ```bash
-pip install openresolve
-# not on PyPI yet; until then:
+# Not on PyPI yet. Until the first release, install the client from Git:
 pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"
 ```
 
@@ -71,10 +70,15 @@ The public OpenAPI spec is committed at [docs/openapi.json](docs/openapi.json); 
 ## Run the server (SQLite, about 1 minute)
 
 ```bash
-pip install "openresolve[server]"          # from a checkout: pip install -e ".[server,dev]"
-python -m openresolve.seed                 # demo company: 12 people, mock GitHub + Slack
+pip install "openresolve[server] @ git+https://github.com/PawanPatil19/openresolve"
+#   (from a checkout instead: pip install -e ".[server,dev]")
+python -m openresolve.seed                 # demo company in ./openresolve.db: 12 people, mock providers
 uvicorn openresolve.main:app --port 8000
 ```
+
+With no settings the server uses the bundled demo client registry (`openresolve/demo/clients.yaml`) and a
+SQLite file in the current directory. Point `OPENRESOLVE_CLIENTS_FILE` and `OPENRESOLVE_DATABASE_URL` at your
+own for anything real.
 
 - Admin console: http://localhost:8000/admin (token: `dev-admin-token`)
 - Public API docs: http://localhost:8000/docs (only `/v1`; SCIM, admin and `/me` routes are internal and
@@ -88,7 +92,7 @@ curl -s localhost:8000/v1/resolve \
   -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification"}'
 # {"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}
 
-python examples/ci_notifier.py --actor-id 1001 --repo acme/api --run-id 42   # dry-run DM
+python examples/ci_notifier.py --actor-id 1001 --repo acme/api --run-id 42   # dry-run DM (needs a checkout)
 ```
 
 To use Postgres instead, run `docker compose up`.
@@ -106,7 +110,7 @@ Tests: `python -m pytest -q`
 | Resolve API `/v1/resolve`, `/v1/resolve:batch` | `openresolve/api/resolve.py`, `openresolve/services/resolver.py` |
 | Change feed `/v1/events` (read-only view of the outbox) | `openresolve/api/events.py` |
 | Python SDK (`from openresolve import Client`) | `openresolve/client/` |
-| Client scopes, purposes, min assurance, events access, quotas | `config/clients.yaml`, `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
+| Client scopes, purposes, min assurance, events access, quotas | `openresolve/demo/clients.yaml` (demo; set `OPENRESOLVE_CLIENTS_FILE` for your own), `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
 | Audit: `link_event`, `access_log`, outbox events, person notifications | `openresolve/services/audit.py` |
 | Admin console: people, identities, unmapped/conflict queues, audit | `openresolve/ui/` |
 

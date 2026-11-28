@@ -31,7 +31,7 @@ without a version bump.
 
 ## Authentication
 
-Every `/v1` call needs a bearer token that identifies a **client** registered in `config/clients.yaml`:
+Every `/v1` call needs a bearer token that identifies a **client** registered in the clients file (`OPENRESOLVE_CLIENTS_FILE`; the demo file is `openresolve/demo/clients.yaml`):
 
 ```http
 Authorization: Bearer <token>

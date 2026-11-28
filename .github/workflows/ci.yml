@@ -56,11 +56,28 @@ jobs:
       - run: pip install -e ".[server,dev]"
       - run: python -m pytest -q
 
+  # Build the wheel, install it (not editable) and run the quickstart from outside the checkout.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build
+      - run: python -m build
+      - name: Install the built wheel with the server extra
+        run: |
+          wheel=$(ls dist/*.whl)
+          pip install "${wheel}[server]"
+      - run: scripts/smoke_installed.sh
+
   # Single stable check for branch protection. It runs even when a dependency fails, because a
   # skipped required check counts as passing on GitHub; it is green only if every job succeeded.
   ci-ok:
     if: always()
-    needs: [lint, typecheck, test]
+    needs: [lint, typecheck, test, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

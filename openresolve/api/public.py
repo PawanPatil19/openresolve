@@ -22,7 +22,7 @@ NOT_FOUND = {"detail": "not_found"}
 bearer = HTTPBearer(
     auto_error=False,
     scheme_name="bearerAuth",
-    description="Per-client bearer token registered in `config/clients.yaml`. "
+    description="Per-client bearer token registered in the server's clients file (`OPENRESOLVE_CLIENTS_FILE`). "
                 "Send `Authorization: Bearer <token>`.",
 )
 

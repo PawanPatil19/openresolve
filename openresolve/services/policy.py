@@ -1,4 +1,4 @@
-"""Client registry and resolve policy, loaded from `config/clients.yaml`.
+"""Client registry and resolve policy, loaded from the clients file (`OPENRESOLVE_CLIENTS_FILE`).
 
 The policy is deliberately shaped like an external policy-engine query: `authorize` takes
 (subject=client, action=resolve, resource=(from, to), context=purpose) and returns a boolean,

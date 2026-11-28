@@ -1,4 +1,5 @@
 import dataclasses
+from pathlib import Path
 
 import pytest
 
@@ -16,5 +17,6 @@ def test_production_refuses_dev_defaults():
 
 def test_production_accepts_real_secrets():
     s = dataclasses.replace(Settings(), dev_mode=False, hmac_key=b"k" * 32, scim_token="s" * 32,
-                            admin_token="a" * 32, fernet_key="ZmVybmV0LWtleS1mb3ItdGVzdHMtMzItYnl0ZXMhISE=")
+                            admin_token="a" * 32, fernet_key="ZmVybmV0LWtleS1mb3ItdGVzdHMtMzItYnl0ZXMhISE=",
+                            clients_file=Path("/srv/policy/clients.yaml"))
     check_production_secrets(s)

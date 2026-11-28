@@ -151,7 +151,7 @@ unlinks a wrong account. **A consumer that caches must do one of the following:*
    `fresh_until`. For notifications that must not reach someone who has left, use something like
    `cache_max_ttl=60`, or `cache=False`.
 
-The feed is granted per client (`events: true` in `config/clients.yaml`). If it is not granted,
+The feed is granted per client (`events: true` in the clients file). If it is not granted,
 the first `sync_revocations()` call raises **`EventsNotEnabledError`**, whose message recommends a
 short cache TTL. Later calls return `[]` without contacting the server, so a periodic sync loop
 does not keep failing.

@@ -1,7 +1,7 @@
 # Internal contracts (for parallel implementation)
 
 Shared, already written (do not change signatures without telling the coordinator):
-`openresolve/config.py`, `openresolve/db.py`, `openresolve/models.py`, `openresolve/crypto.py`, `openresolve/services/audit.py`, `openresolve/main.py`, `config/clients.yaml`.
+`openresolve/config.py`, `openresolve/db.py`, `openresolve/models.py`, `openresolve/crypto.py`, `openresolve/services/audit.py`, `openresolve/main.py`, `openresolve/demo/clients.yaml`.
 
 Conventions
 - SQLAlchemy 2.x ORM, sync sessions. Services take `db: Session` first and **do not commit**; API layer commits.

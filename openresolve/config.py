@@ -3,13 +3,16 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+PACKAGE_DIR = Path(__file__).resolve().parent
+# Demo client registry shipped inside the package, so an installed (non-checkout) server works out of the box.
+# Real deployments point OPENRESOLVE_CLIENTS_FILE at their own reviewed file.
+DEMO_CLIENTS_FILE = PACKAGE_DIR / "demo" / "clients.yaml"
 
 
 @dataclass
 class Settings:
     database_url: str = field(
-        default_factory=lambda: os.getenv("OPENRESOLVE_DATABASE_URL", f"sqlite:///{ROOT / 'openresolve.db'}")
+        default_factory=lambda: os.getenv("OPENRESOLVE_DATABASE_URL", "sqlite:///./openresolve.db")  # current directory
     )
     # Dev-only secrets. In production these come from KMS / a secret manager.
     hmac_key: bytes = field(
@@ -19,7 +22,7 @@ class Settings:
         default_factory=lambda: os.getenv("OPENRESOLVE_FERNET_KEY", "Y2hhbmdlLW1lLWRldi1rZXktMzItYnl0ZXMtbG9uZyE=")
     )
     clients_file: Path = field(
-        default_factory=lambda: Path(os.getenv("OPENRESOLVE_CLIENTS_FILE", ROOT / "config" / "clients.yaml"))
+        default_factory=lambda: Path(os.getenv("OPENRESOLVE_CLIENTS_FILE", DEMO_CLIENTS_FILE))
     )
     idp_issuer: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_IDP_ISSUER", "https://idp.example.com"))
     scim_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SCIM_TOKEN", "dev-scim-token"))
@@ -115,6 +118,8 @@ def check_production_secrets(s: "Settings") -> None:
     current = {"OPENRESOLVE_HMAC_KEY": s.hmac_key.decode(), "OPENRESOLVE_FERNET_KEY": s.fernet_key,
                "OPENRESOLVE_SCIM_TOKEN": s.scim_token, "OPENRESOLVE_ADMIN_TOKEN": s.admin_token}
     bad = [k for k, v in current.items() if v == DEV_DEFAULTS[k]]
+    if Path(s.clients_file).resolve() == DEMO_CLIENTS_FILE.resolve():
+        bad.append("OPENRESOLVE_CLIENTS_FILE (the bundled demo registry, whose tokens are public)")
     if bad:
         raise RuntimeError("OPENRESOLVE_DEV_MODE=0 but these still use public dev defaults: " + ", ".join(bad))
 
