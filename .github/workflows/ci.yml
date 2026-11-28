@@ -138,6 +138,7 @@ jobs:
           MISS_FOUND: ${{ steps.miss.outputs.found }}
           MISS_FAILS: ${{ steps.miss-fails.outcome }}
           BAD_TOKEN: ${{ steps.bad-token.outcome }}
+          BAD_TOKEN_FOUND: ${{ steps.bad-token.outputs.found }}
         run: |
           set -x
           test "$FOUND" = true
@@ -147,6 +148,7 @@ jobs:
           test "$MISS_FOUND" = false
           test "$MISS_FAILS" = failure
           test "$BAD_TOKEN" = failure
+          test "$BAD_TOKEN_FOUND" = false
       - if: failure()
         run: cat "$RUNNER_TEMP/server.log"
 

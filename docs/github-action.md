@@ -20,7 +20,7 @@ It needs no stored secret: the job signs in with its GitHub Actions OIDC token.
 | `to` | yes | | Target provider: `slack`, `google`, `microsoft`, ... |
 | `purpose` | yes | | One of the client's `purposes` in the server's clients file. |
 | `from` | no | `github:${{ github.actor_id }}` | Subject ref. The default is the user who triggered the run, by numeric id. The short form needs `OPENRESOLVE_GITHUB_ORG` set on the server. |
-| `audience` | no | `openresolve` | Audience of the OIDC token. Must equal the client's `oidc.audience`. |
+| `audience` | no | the `url` input | Audience of the OIDC token, without a trailing slash. Must equal the client's `oidc.audience`. |
 | `token` | no | empty | A static client token. If empty, the action requests a GitHub OIDC token. |
 | `min-assurance` | no | empty | `A1`, `A2` or `A3`. Can only raise the client's floor. |
 | `fail-on-miss` | no | `false` | Fail the step when there is no match. |
@@ -42,16 +42,17 @@ The token is masked and never printed.
 ## Server setup
 
 Register the workflow as a client with an `oidc` block in your clients file. Every claim listed must
-match. Values are exact strings or `fnmatch`-style globs (`*`, `?`, `[...]`).
+match. Each value is an `fnmatch`-style glob: `*`, `?` and `[...]` are wildcards. To match one of those
+characters literally, put it in brackets: `[*]`, `[?]`, `[[]`.
 
 ```yaml
 clients:
   - id: ci-notifier
     oidc:
       issuer: https://token.actions.githubusercontent.com
-      audience: openresolve
+      audience: https://identity.example.com   # the action's url input
       claims:
-        repository_owner_id: "1234567"   # your org's numeric id; required for GitHub
+        repository_owner_id: "123456789"   # your org's numeric id; required for GitHub
         repository: "acme/*"
         ref: refs/heads/main
     purposes: [ci-failure-notification]
@@ -63,10 +64,13 @@ clients:
 Rules the server checks when it loads the file:
 
 - `issuer` is an `https` URL. The server fetches `{issuer}/.well-known/openid-configuration` and the keys it lists.
-- `audience` is not empty.
+- `audience` is not empty. Make it unique to this server. The action uses its `url` input by default,
+  so set `audience` to the same URL. Then a token made for one server does not work at another.
 - `claims` has at least one entry, and every value is a string (quote numbers).
-- For GitHub's issuer, `repository_owner` or `repository_owner_id` is required and must be exact.
-  Without it, any repository on GitHub could sign in.
+- For GitHub's issuer, `repository_owner_id` is required. It must be the exact numeric id. Without it, any
+  repository on GitHub could sign in. Find it with `gh api orgs/<org> --jq .id`, or
+  `gh api users/<user> --jq .id` for a personal account. The login (`repository_owner`) does not count on its
+  own, because an org can be renamed and its old name taken by someone else. You may add it as an extra claim.
 
 How a token is checked:
 
@@ -76,7 +80,7 @@ How a token is checked:
 
 Tips:
 
-- Prefer the numeric ids (`repository_owner_id`, `repository_id`). Names can be renamed and reused.
+- Prefer numeric ids for other claims too, such as `repository_id` over `repository`. Names can be renamed and reused.
 - `ref: refs/heads/main` limits the client to pushes to `main`. Pull request runs have
   `refs/pull/<n>/merge`. Runs from forks get no OIDC token at all.
 - A client may have both `token_sha256` and `oidc`. That helps while you move callers over.

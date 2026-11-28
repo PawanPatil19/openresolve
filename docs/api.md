@@ -50,9 +50,9 @@ clients:
   - id: ci-notifier
     oidc:
       issuer: https://token.actions.githubusercontent.com
-      audience: openresolve            # required
-      claims:                          # all must match; exact strings or fnmatch-style globs
-        repository_owner: acme
+      audience: https://openresolve.example.com   # required; unique to this deployment
+      claims:                          # all must match; each value is an fnmatch-style glob
+        repository_owner_id: "123456789"          # gh api orgs/<org> --jq .id
         repository: "acme/*"
         ref: refs/heads/main
 ```
@@ -61,9 +61,17 @@ The server checks the token's signature against the issuer's keys (from
 `{issuer}/.well-known/openid-configuration` and its JWKS; RS256 or ES256 only). It also checks `iss`
 exactly, and `aud`, `exp`, `nbf` and `iat` with 60 seconds of leeway. The token must match exactly one
 client; none or several gets `401`. When the file loads, the issuer must be `https`, the audience must not be
-empty, and at least one claim is required. For GitHub's issuer, an exact `repository_owner` or
-`repository_owner_id` is required, so other GitHub repositories cannot match. Other issuers (GKE, other CI
-systems) work the same way if they publish discovery and JWKS. The
+empty, and at least one claim is required. For GitHub's issuer, an exact numeric `repository_owner_id` is
+required, so other GitHub repositories cannot match. Find it with `gh api orgs/<org> --jq .id` (or
+`gh api users/<user> --jq .id`). The owner login (`repository_owner`) is not enough on its own: an org can be
+renamed and its old name registered by someone else. You can still list it as an extra claim.
+
+Claim values are globs: `*`, `?` and `[...]` are wildcards. To match one of those characters literally, put it
+in brackets: `[*]`, `[?]`, `[[]`.
+
+Use an audience that is unique to the deployment, such as the server's URL. Then a token made for one
+OpenResolve server does not work at another. The GitHub Action asks for the `url` input as the audience by
+default. Other issuers (GKE, other CI systems) work the same way if they publish discovery and JWKS. The
 [GitHub Action](github-action.md) requests the token for you.
 
 **Static token.** The clients file stores only its SHA-256 hash (`token_sha256`), so the file can live in Git.

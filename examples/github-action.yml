@@ -1,6 +1,7 @@
 # Example: DM the commit author on Slack when CI fails, or post to a channel if they are not found.
 # The job signs in to OpenResolve with its GitHub OIDC token, so there is no OpenResolve secret to store.
-# Server side, register a client with an `oidc` block; see docs/github-action.md.
+# Server side, register a client with an `oidc` block whose audience is the url below and whose claims
+# include your org's numeric repository_owner_id (gh api orgs/<org> --jq .id); see docs/github-action.md.
 name: ci
 on:
   push:

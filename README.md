@@ -224,7 +224,9 @@ OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 **Security / deployment**
 - Resolve clients authenticate with a workload OIDC token or a static bearer token. GitHub Actions OIDC is
   built: a client's `oidc` block lists the issuer, audience and claims to match (see
-  [docs/github-action.md](docs/github-action.md)). Other issuers, such as GKE, use the same block if they
+  [docs/github-action.md](docs/github-action.md)). For GitHub, the block must name the org's exact numeric
+  `repository_owner_id` (`gh api orgs/<org> --jq .id`), because logins can be renamed and taken. Use an
+  audience unique to the server, such as its URL. Other issuers, such as GKE, use the same block if they
   publish discovery and JWKS. The tests use a fake issuer, not GitHub itself. Static tokens are stored as SHA-256 hashes
   (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate.
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has

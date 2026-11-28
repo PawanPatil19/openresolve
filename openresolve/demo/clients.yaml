@@ -8,16 +8,18 @@
 #     token_sha256: 3b5d...               # or a list of two hashes while you rotate
 #
 # Better for CI: no stored secret at all. The job signs in with its GitHub Actions OIDC token, and the
-# `oidc` block says which tokens belong to this client (every claim must match; exact or fnmatch glob).
-# For GitHub's issuer an exact repository_owner or repository_owner_id is required. A client may have
-# both token_sha256 and oidc. See docs/github-action.md.
+# `oidc` block says which tokens belong to this client. Every claim must match; values are fnmatch globs
+# (write [*], [?] or [[] to match those characters literally). For GitHub's issuer the exact numeric
+# repository_owner_id is required (find it with: gh api orgs/<org> --jq .id). Use an audience unique to
+# this server, such as its URL (the GitHub Action's default). A client may have both token_sha256 and
+# oidc. See docs/github-action.md.
 #
 #   - id: ci-notifier
 #     oidc:
 #       issuer: https://token.actions.githubusercontent.com
-#       audience: openresolve
+#       audience: https://openresolve.example.com
 #       claims:
-#         repository_owner: acme
+#         repository_owner_id: "123456789"
 #         repository: "acme/*"
 #         ref: refs/heads/main
 clients:

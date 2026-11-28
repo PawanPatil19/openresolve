@@ -1,7 +1,9 @@
 """Workload OIDC client auth (GitHub Actions style tokens), against a fake issuer."""
 import textwrap
+import threading
 import time
 
+import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -141,8 +143,6 @@ def test_unknown_kid_refetches_jwks_at_most_once_a_minute(reg, idp, monkeypatch)
 
 
 def test_issuer_down_is_unauthenticated_not_an_error(tmp_path, idp):
-    import httpx
-
     def boom(request):
         raise httpx.ConnectError("down")
 
@@ -210,9 +210,11 @@ def rule(**over):
     (rule(claims={"repository": ""}), "string"),
     (rule(claims={"aud": "x"}), "checked already"),
     (rule(extra=1), "unknown keys"),
-    (rule(issuer=GH, claims={"repository": "acme/api"}), "repository_owner"),
-    (rule(issuer=GH, claims={"repository_owner": "acme*"}), "repository_owner"),
-    (rule(issuer=GH + "/acme-enterprise", claims={"repository": "acme/api"}), "repository_owner"),
+    (rule(issuer=GH, claims={"repository": "acme/api"}), "repository_owner_id"),
+    (rule(issuer=GH, claims={"repository_owner": "acme"}), "repository_owner_id"),  # logins can be renamed
+    (rule(issuer=GH, claims={"repository_owner_id": "42*"}), "repository_owner_id"),
+    (rule(issuer=GH, claims={"repository_owner_id": "acme"}), "repository_owner_id"),
+    (rule(issuer=GH + "/acme-enterprise", claims={"repository": "acme/api"}), "repository_owner_id"),
 ])
 def test_rule_validation(raw, msg):
     with pytest.raises(ValueError, match=msg):
@@ -222,6 +224,16 @@ def test_rule_validation(raw, msg):
 def test_rule_validation_accepts_github_with_owner():
     r = parse_rule(rule(issuer=GH, claims={"repository_owner_id": "42", "ref": "refs/heads/*"}), "c")
     assert r.claims == (("ref", "refs/heads/*"), ("repository_owner_id", "42"))
+    r = parse_rule(rule(issuer=GH, claims={"repository_owner_id": "42", "repository_owner": "acme"}), "c")
+    assert dict(r.claims)["repository_owner"] == "acme"  # allowed as an extra claim
+
+
+def test_literal_glob_characters_need_brackets():
+    r = parse_rule(rule(claims={"environment": "prod[*]", "workflow": "a[?]b[[]c"}), "c")
+    claims = {"iss": ISS, "aud": "openresolve"}
+    assert r.matches({**claims, "environment": "prod*", "workflow": "a?b[c"})
+    assert not r.matches({**claims, "environment": "prod-eu", "workflow": "a?b[c"})
+    assert not r.matches({**claims, "environment": "prod*", "workflow": "axb[c"})
 
 
 def test_bad_oidc_block_fails_registry_load(tmp_path):
@@ -234,3 +246,94 @@ def test_bad_oidc_block_fails_registry_load(tmp_path):
     """))
     with pytest.raises(ValueError, match="client 'a': oidc"):
         load_registry(f)
+
+
+def test_failing_issuer_is_not_refetched_on_every_request(tmp_path, idp, monkeypatch):
+    calls = []
+
+    def down(request):
+        calls.append(str(request.url))
+        raise httpx.ConnectError("down")
+
+    f = tmp_path / "c.yaml"
+    f.write_text(CLIENTS)
+    r = load_registry(f, http=httpx.Client(transport=httpx.MockTransport(down)))
+    token = idp.sign(gh_claims(idp))
+    for _ in range(5):
+        assert who(r, token) is None
+    assert len(calls) == 1  # failure remembered for FETCH_FAILURE_TTL
+    real = time.time
+    monkeypatch.setattr(oidc.time, "time", lambda: real() + 31)
+    assert who(r, token) is None
+    assert len(calls) == 2
+
+
+def test_issuer_recovers_after_failure_ttl(tmp_path, idp, monkeypatch):
+    state = {"up": False}
+    fake = mock_client(idp)
+
+    def flaky(request):
+        if not state["up"]:
+            raise httpx.ConnectError("down")
+        return fake.send(request)
+
+    f = tmp_path / "c.yaml"
+    f.write_text(CLIENTS)
+    r = load_registry(f, http=httpx.Client(transport=httpx.MockTransport(flaky)))
+    assert who(r, idp.sign(gh_claims(idp))) is None
+    state["up"] = True
+    assert who(r, idp.sign(gh_claims(idp))) is None  # still inside the failure window
+    real = time.time
+    monkeypatch.setattr(oidc.time, "time", lambda: real() + 31)
+    assert who(r, idp.sign(gh_claims(idp))) == "ci-notifier"
+
+
+def _slow_client(idp, hits):
+    fake = mock_client(idp)
+
+    def handler(request):
+        hits.append(str(request.url).rsplit("/", 1)[-1])
+        time.sleep(0.05)  # widen the race window
+        return fake.send(request)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _concurrently(fn, n=12):
+    barrier = threading.Barrier(n)
+    results = []
+
+    def run():
+        barrier.wait()
+        results.append(fn())
+
+    threads = [threading.Thread(target=run) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
+def test_concurrent_unknown_kids_cause_one_forced_refetch(tmp_path, idp, monkeypatch):
+    hits: list[str] = []
+    f = tmp_path / "c.yaml"
+    f.write_text(CLIENTS)
+    r = load_registry(f, http=_slow_client(idp, hits))
+    assert who(r, idp.sign(gh_claims(idp))) == "ci-notifier"
+    assert hits.count("jwks") == 1
+    real = time.time
+    monkeypatch.setattr(oidc.time, "time", lambda: real() + 120)  # cached keys now old enough to refetch
+    forged = idp.sign(gh_claims(idp), key=rsa_key(1), kid="forged")
+    assert _concurrently(lambda: who(r, forged)) == [None] * 12
+    assert hits.count("jwks") == 2
+
+
+def test_concurrent_first_requests_fetch_once(tmp_path, idp):
+    hits: list[str] = []
+    f = tmp_path / "c.yaml"
+    f.write_text(CLIENTS)
+    r = load_registry(f, http=_slow_client(idp, hits))
+    token = idp.sign(gh_claims(idp))
+    assert _concurrently(lambda: who(r, token)) == ["ci-notifier"] * 12
+    assert hits.count("openid-configuration") == 1 and hits.count("jwks") == 1

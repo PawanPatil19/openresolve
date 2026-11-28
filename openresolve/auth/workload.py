@@ -5,11 +5,15 @@ A client in the clients file can carry an ``oidc`` block::
     - id: ci-notifier
       oidc:
         issuer: https://token.actions.githubusercontent.com
-        audience: openresolve
-        claims:                      # all must match; exact strings or fnmatch-style globs
-          repository_owner: acme
+        audience: https://openresolve.example.com   # unique to this deployment
+        claims:                      # all must match; each value is an fnmatch-style glob
+          repository_owner_id: "123456789"           # gh api orgs/<org> --jq .id
           repository: "acme/*"
           ref: refs/heads/main
+
+Claim values are globs: ``*``, ``?`` and ``[...]`` are wildcards. To match one of those characters
+literally, wrap it in brackets: ``[*]``, ``[?]``, ``[[]``. For GitHub's issuer an exact, numeric
+``repository_owner_id`` is required: owner logins can be renamed and then registered by someone else.
 
 A bearer token that looks like a JWT is verified against the issuer's keys (discovery + JWKS, RS256 /
 ES256 only), with ``iss`` exact, ``aud``, ``exp``, ``nbf`` and ``iat`` checked. The token then belongs to
@@ -34,9 +38,12 @@ log = logging.getLogger(__name__)
 GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
 # An unknown `kid` refetches the issuer's JWKS at most this often, so forged tokens cannot make us hammer it.
 JWKS_REFETCH_MIN_AGE = 60
+# After a failed discovery or JWKS fetch, refuse tokens from that issuer for this long without trying again,
+# so a failing issuer does not cost every unauthenticated request a fresh (slow) outbound fetch.
+FETCH_FAILURE_TTL = 30
 # Claims the verifier already checks; matching on them in `claims` would be confusing or meaningless.
 _RESERVED = frozenset({"iss", "aud", "exp", "nbf", "iat"})
-_GLOB_CHARS = re.compile(r"[*?\[]")
+_NUMERIC = re.compile(r"^[0-9]+$")
 _JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 
 
@@ -45,7 +52,7 @@ class OIDCRule:
     """Which workload tokens belong to a client."""
     issuer: str
     audience: str
-    claims: tuple[tuple[str, str], ...]  # (claim name, exact value or glob), all must match
+    claims: tuple[tuple[str, str], ...]  # (claim name, fnmatch glob), all must match
 
     def matches(self, claims: dict) -> bool:
         if claims.get("iss") != self.issuer:
@@ -101,10 +108,11 @@ def parse_rule(raw: object, client_id: object) -> OIDCRule:
             raise bad(f"claim {name!r} must be a non-empty string (quote numbers, e.g. \"123\")")
         pairs.append((name, value))
     if is_github_actions(issuer):
-        owner = [v for k, v in pairs if k in ("repository_owner", "repository_owner_id")]
-        if not owner or any(_GLOB_CHARS.search(v) for v in owner):
-            raise bad("for GitHub Actions needs an exact repository_owner or repository_owner_id, "
-                      "or any repository on GitHub could sign in")
+        owner_id = dict(pairs).get("repository_owner_id")
+        if owner_id is None or not _NUMERIC.match(owner_id):
+            raise bad("for GitHub Actions needs repository_owner_id, the owner's exact numeric id "
+                      "(find it with: gh api orgs/<org> --jq .id). Without it any repository on GitHub could "
+                      "sign in, and owner logins can be renamed and taken over")
     return OIDCRule(issuer=issuer, audience=audience, claims=tuple(sorted(pairs)))
 
 
@@ -151,10 +159,11 @@ class OIDCAuthenticator:
         if not isinstance(issuer, str) or issuer not in self._issuers:
             raise OIDCError("token issuer is not configured for any client")
         http = self._http or http_client()
-        md = discover(http, issuer)
+        md = discover(http, issuer, fail_ttl=FETCH_FAILURE_TTL)
         if md["issuer"] != issuer:
             raise OIDCError("discovery document names a different issuer")
-        key = signing_key(http, md["jwks_uri"], header.get("kid"), alg, refetch_min_age=JWKS_REFETCH_MIN_AGE)
+        key = signing_key(http, md["jwks_uri"], header.get("kid"), alg, refetch_min_age=JWKS_REFETCH_MIN_AGE,
+                          fail_ttl=FETCH_FAILURE_TTL)
         claims = jwt.decode(token, key, algorithms=[alg], issuer=issuer, leeway=LEEWAY_SECONDS,
                             options={"require": ["iss", "aud", "exp", "iat"], "verify_aud": False,
                                      "verify_iat": False})

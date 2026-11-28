@@ -222,17 +222,17 @@ steps:
       <h2 id="clients">Clients and policy</h2>
       <p>Every caller is a registered client in the clients file named by <code>OPENRESOLVE_CLIENTS_FILE</code>. Without it the server uses the bundled demo file, <code>openresolve/demo/clients.yaml</code>. Keep your own file in Git and change it through review.</p>
       <p>A client signs in with a workload OIDC token or a static token. It can have both.</p>
-      <p><strong>Workload OIDC.</strong> A CI job, such as a GitHub Actions job, sends its OIDC token. The client's <code>oidc</code> block says which tokens are its own. Every claim listed must match, as an exact string or an <code>fnmatch</code> glob.</p>
+      <p><strong>Workload OIDC.</strong> A CI job, such as a GitHub Actions job, sends its OIDC token. The client's <code>oidc</code> block says which tokens are its own. Every claim listed must match. Each value is an <code>fnmatch</code> glob; write <code>[*]</code>, <code>[?]</code> or <code>[[]</code> to match those characters literally.</p>
 <pre>clients:
   - id: ci-notifier
     oidc:
       issuer: https://token.actions.githubusercontent.com
-      audience: openresolve
+      audience: https://openresolve.internal   <span class="c"># unique to this server</span>
       claims:
-        repository_owner: acme        <span class="c"># exact owner required for GitHub</span>
+        repository_owner_id: "123456789"        <span class="c"># required for GitHub</span>
         repository: "acme/*"
         ref: refs/heads/main</pre>
-      <p>The server checks the signature against the issuer's published keys (RS256 or ES256), and checks <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code> and <code>iat</code>. The token must match exactly one client; otherwise the call gets <code>401</code>. The file is refused at load if the issuer is not <code>https</code>, the audience is empty or no claim is listed. Other issuers, such as GKE, work the same way if they publish discovery and JWKS.</p>
+      <p>The server checks the signature against the issuer's published keys (RS256 or ES256), and checks <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code> and <code>iat</code>. The token must match exactly one client; otherwise the call gets <code>401</code>. The file is refused at load if the issuer is not <code>https</code>, the audience is empty or no claim is listed. For GitHub's issuer, the exact numeric <code>repository_owner_id</code> is required (find it with <code>gh api orgs/&lt;org&gt; --jq .id</code>); the owner login alone is not enough, because an org can be renamed and its old name taken. Use an audience unique to the server, such as its URL: the GitHub Action uses its <code>url</code> input by default. Other issuers, such as GKE, work the same way if they publish discovery and JWKS.</p>
       <p><strong>Static token.</strong> The file holds only a SHA-256 hash of each client's token. <code>python -m openresolve.tokens</code> prints a new token for the caller and the <code>token_sha256</code> line for the file. Plain-text <code>dev_token</code> entries, used by the demo registry, work only with <code>OPENRESOLVE_DEV_MODE=1</code>.</p>
 <pre>clients:
   - id: ci-notifier

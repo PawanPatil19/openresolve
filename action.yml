@@ -20,9 +20,11 @@ inputs:
     required: false
     default: github:${{ github.actor_id }}
   audience:
-    description: Audience of the GitHub OIDC token. Must match the client's oidc.audience.
+    description: >-
+      Audience of the GitHub OIDC token. Defaults to the url input without a trailing slash, so a token made
+      for one server does not work at another. The client's oidc.audience on the server must be the same string.
     required: false
-    default: openresolve
+    default: ""
   token:
     description: >-
       Optional static client token. If empty, the action requests a GitHub OIDC token, which needs
