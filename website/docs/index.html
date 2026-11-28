@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenResolve docs</title>
+  <meta name="description" content="Quickstart, concepts, the resolve API, client policy, providers, SSO and deployment for OpenResolve.">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/assets/favicon.svg" alt="">OpenResolve</a>
+      <ul>
+        <li class="hide-sm"><a href="/#how">How it works</a></li>
+        <li><a href="/docs">Docs</a></li>
+        <li><a class="btn" href="https://github.com/PawanPatil19/openresolve">GitHub</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="wrap docs">
+    <aside>
+      <h4>Start</h4>
+      <ul>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#quickstart">Quickstart</a></li>
+        <li><a href="#concepts">Concepts</a></li>
+      </ul>
+      <h4>API</h4>
+      <ul>
+        <li><a href="#resolve">Resolve</a></li>
+        <li><a href="#batch">Batch resolve</a></li>
+        <li><a href="#errors">Errors</a></li>
+        <li><a href="#clients">Clients and policy</a></li>
+        <li><a href="#scim">SCIM provisioning</a></li>
+      </ul>
+      <h4>Operate</h4>
+      <ul>
+        <li><a href="#providers">Providers</a></li>
+        <li><a href="#sso">Person SSO and linking</a></li>
+        <li><a href="#admin">Admin console</a></li>
+        <li><a href="#deploy">Deployment</a></li>
+        <li><a href="#security">Security model</a></li>
+        <li><a href="#status">Status and gaps</a></li>
+      </ul>
+    </aside>
+
+    <article>
+      <h1 id="overview">Documentation</h1>
+      <p>OpenResolve is an open-source, self-hosted identity resolver. It answers one question for your code: <em>who is this person in that tool?</em> For example, CI fails for GitHub user <code>1001</code>, so which Slack user should get the DM?</p>
+      <p>People come from your IdP. Their accounts in GitHub, Slack, Google and Microsoft are linked on immutable IDs, each link carries an assurance level, and answers are served through a purpose-scoped, quota-limited, audited API.</p>
+      <div class="note">OpenResolve is an early MVP and is not production-ready yet. See <a href="#status">Status and gaps</a>.</div>
+
+      <h2 id="quickstart">Quickstart</h2>
+      <p>You need Python 3.11 or newer. This runs on SQLite with mock providers and a seeded demo company of 12 people.</p>
+<pre>git clone https://github.com/PawanPatil19/openresolve
+cd openresolve
+pip install -e ".[dev]"
+python -m openresolve.seed                 <span class="c"># demo company, mock GitHub + Slack</span>
+uvicorn openresolve.main:app --port 8000</pre>
+      <ul>
+        <li>Admin console: <code>http://localhost:8000/admin</code> (token <code>dev-admin-token</code>)</li>
+        <li>Interactive API docs: <code>http://localhost:8000/docs</code></li>
+      </ul>
+      <p>Resolve someone the way a CI notifier would:</p>
+<pre>curl -s localhost:8000/v1/resolve \
+  -H 'Authorization: Bearer dev-ci-notifier-token' -H 'Content-Type: application/json' \
+  -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification"}'
+
+{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}</pre>
+      <p>There is also an end-to-end example that sends a dry-run DM:</p>
+<pre>python examples/ci_notifier.py --actor-id 1001 --repo acme/api --run-id 42</pre>
+      <p>To run against Postgres instead, use <code>docker compose up</code>. Run the tests with <code>python -m pytest -q</code>.</p>
+
+      <h2 id="concepts">Concepts</h2>
+      <h3>People and identities</h3>
+      <p>A <strong>person</strong> is created and removed by your IdP over SCIM. An <strong>identity</strong> is one account in one tool, such as a GitHub user or a Slack member. A link joins an identity to a person.</p>
+      <h3>Refs</h3>
+      <p>Identities are addressed as <code>provider:tenant:external_id</code>, for example <code>slack:T0ACME:U0ALICE</code>. When a provider has a single configured tenant you can use the short form <code>provider:external_id</code>, for example <code>github:1001</code>. The <code>external_id</code> is always the immutable account ID, never a login or email.</p>
+      <h3>Assurance levels</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Level</th><th>How the link was made</th></tr></thead>
+        <tbody>
+          <tr><td><code>A3</code></td><td>Asserted by the provider, for example a GitHub SAML identity or a directory email that matches exactly one active person.</td></tr>
+          <tr><td><code>A2</code></td><td>Self-claimed by the person through OAuth after signing in with SSO.</td></tr>
+          <tr><td><code>A1</code></td><td>Created by an admin with a written justification.</td></tr>
+          <tr><td><code>A0</code></td><td>A suggestion only. Never resolvable.</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Conflicts</h3>
+      <p>If a second person claims an account that is already linked, the link is frozen and goes to the conflict queue. Frozen links are never resolvable until an admin decides.</p>
+
+      <h2 id="resolve">Resolve</h2>
+      <p><code>POST /v1/resolve</code> resolves one subject to the same person's identity in another provider.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>from</code></td><td>string</td><td>Subject ref, for example <code>github:1001</code>.</td></tr>
+          <tr><td><code>to</code></td><td>string</td><td>Target provider, for example <code>slack</code>, <code>google</code> or <code>microsoft</code>.</td></tr>
+          <tr><td><code>purpose</code></td><td>string</td><td>Why you are asking. Must be one of the client's allowed purposes, and is written to the audit log.</td></tr>
+          <tr><td><code>min_assurance</code></td><td><code>A1</code> | <code>A2</code> | <code>A3</code></td><td>Optional. Raises the client's floor for this request. It can never lower it.</td></tr>
+        </tbody>
+      </table></div>
+<pre>curl -s $OPENRESOLVE_URL/v1/resolve \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification","min_assurance":"A3"}'</pre>
+      <p>Response <code>200</code>:</p>
+<pre>{
+  "ref": "slack:T0ACME:U0ALICE",
+  "handle": "alice",
+  "assurance": "A3",
+  "fresh_until": "2026-11-28T06:00:00Z"
+}</pre>
+      <p>Cache the answer until <code>fresh_until</code> at most.</p>
+      <h3>From Python</h3>
+<pre>import os, httpx
+
+def resolve(subject: str, to: str, purpose: str) -> dict | None:
+    r = httpx.post(
+        f"{os.environ['OPENRESOLVE_URL']}/v1/resolve",
+        headers={"Authorization": f"Bearer {os.environ['OPENRESOLVE_TOKEN']}"},
+        json={"from": subject, "to": to, "purpose": purpose},
+        timeout=5,
+    )
+    if r.status_code == 404:
+        return None          # not linked, or this client may not ask
+    r.raise_for_status()
+    return r.json()
+
+resolve("github:1001", "slack", "ci-failure-notification")</pre>
+      <div class="note">A Python SDK is in progress. Until it ships, call the REST API directly as above.</div>
+
+      <h2 id="batch">Batch resolve</h2>
+      <p><code>POST /v1/resolve:batch</code> resolves up to 50 subjects to one provider. Results come back in request order, with <code>null</code> for any subject that was not found. Each subject counts against the client's quota.</p>
+<pre>curl -s $OPENRESOLVE_URL/v1/resolve:batch \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"slack","purpose":"ci-failure-notification","subjects":["github:1001","github:1002"]}'
+
+{"results": [{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}, null]}</pre>
+      <p>If the client may not resolve this provider pair or purpose at all, the whole request gets the uniform 404.</p>
+
+      <h2 id="errors">Errors</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Status</th><th>Body</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>401</code></td><td><code>{"detail":"unauthorized"}</code></td><td>Missing or unknown bearer token.</td></tr>
+          <tr><td><code>404</code></td><td><code>{"detail":"not_found"}</code></td><td>No resolvable link, <em>or</em> the client is not permitted. The two are deliberately identical.</td></tr>
+          <tr><td><code>422</code></td><td>validation detail</td><td>Malformed ref, provider name or field.</td></tr>
+          <tr><td><code>429</code></td><td><code>{"detail":"rate_limited"}</code></td><td>Quota exceeded. Wait for the <code>Retry-After</code> header in seconds.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="clients">Clients and policy</h2>
+      <p>Every caller is a registered client in <code>config/clients.yaml</code> (or the file named by <code>OPENRESOLVE_CLIENTS_FILE</code>). Keep it in Git and change it through review.</p>
+<pre>clients:
+  - id: ci-notifier
+    dev_token: dev-ci-notifier-token     <span class="c"># MVP only, see Status</span>
+    purposes: [ci-failure-notification]
+    allow:
+      - { from: github, to: slack }
+      - { from: github, to: microsoft }
+      - { from: github, to: google }
+    min_assurance: A2
+    quota: { per_minute: 600 }</pre>
+      <ul>
+        <li><strong>purposes</strong>: the only <code>purpose</code> values this client may send.</li>
+        <li><strong>allow</strong>: the provider pairs it may resolve.</li>
+        <li><strong>min_assurance</strong>: the lowest link level it will ever receive.</li>
+        <li><strong>quota</strong>: requests per minute. Each batch subject counts as one.</li>
+      </ul>
+
+      <h2 id="scim">SCIM provisioning</h2>
+      <p>Point your IdP's SCIM 2.0 app at <code>/scim/v2/Users</code> with the bearer token in <code>OPENRESOLVE_SCIM_TOKEN</code>. The SCIM <code>externalId</code> is stored as the person's IdP subject. Deactivating or deleting a user deprovisions the person: every link is revoked, open suggestions are dismissed and a <code>person.deprovisioned</code> event is written to the outbox.</p>
+
+      <h2 id="providers">Providers</h2>
+      <p>Sync pulls accounts from each enabled provider (<code>OPENRESOLVE_PROVIDERS</code>, default <code>github,slack,google,microsoft</code>). <code>OPENRESOLVE_PROVIDER_MODE=mock</code> is the default and serves fixtures. Set it to <code>live</code> to call real APIs, or switch one provider at a time with <code>OPENRESOLVE_PROVIDER_MODE_&lt;NAME&gt;</code>, for example <code>OPENRESOLVE_PROVIDER_MODE_SLACK=live</code>.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Provider</th><th>Env vars</th><th>Permissions</th></tr></thead>
+        <tbody>
+          <tr><td>GitHub</td><td><code>OPENRESOLVE_GITHUB_ORG</code>, <code>OPENRESOLVE_GITHUB_TOKEN</code>, <code>OPENRESOLVE_GITHUB_API_URL</code> (GHES)</td><td><code>read:org</code>, plus <code>admin:org</code> for SAML identities. Or a GitHub App with Members: read.</td></tr>
+          <tr><td>Slack</td><td><code>OPENRESOLVE_SLACK_TEAM</code>, <code>OPENRESOLVE_SLACK_BOT_TOKEN</code></td><td>Bot scopes <code>users:read</code>, <code>users:read.email</code>.</td></tr>
+          <tr><td>Google Workspace</td><td><code>OPENRESOLVE_GOOGLE_TENANT</code>, <code>OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN</code></td><td><code>admin.directory.user.readonly</code> through domain-wide delegation.</td></tr>
+          <tr><td>Microsoft Entra ID</td><td><code>OPENRESOLVE_MICROSOFT_TENANT</code>, <code>OPENRESOLVE_MICROSOFT_CLIENT_ID</code>, <code>OPENRESOLVE_MICROSOFT_CLIENT_SECRET</code></td><td><code>User.Read.All</code> application permission with admin consent.</td></tr>
+        </tbody>
+      </table></div>
+      <p>A live provider missing a credential aborts only its own sync, with an error naming the env var. A listing that fails part-way is discarded before anything is written, so a partial listing never revokes links. Sync also refuses to revoke when more than 20% of known accounts vanish in one run.</p>
+      <h3>When an email counts as A3</h3>
+      <ul>
+        <li><strong>Slack</strong>: only when Slack is provisioned from your IdP, and only for full members. Guests and Slack Connect users sync with no email.</li>
+        <li><strong>Google and Microsoft</strong>: the directory email must match exactly one active person. When the IdP is Google or the same Entra tenant, the account ID must also match the person's IdP subject.</li>
+      </ul>
+
+      <h2 id="sso">Person SSO and self-service linking</h2>
+      <p>People sign in at <code>/me</code> with your IdP (OIDC authorization code with PKCE and nonce). There they see their linked accounts, their link history and which clients resolved them. They can link GitHub, Google (Workspace or Gmail) and Microsoft (Entra or Outlook) as <code>A2</code> self-claims, and remove their own A2 links.</p>
+      <p>Set <code>OPENRESOLVE_BASE_URL</code> to the public URL and register these redirect URIs:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Flow</th><th>Redirect URI</th></tr></thead>
+        <tbody>
+          <tr><td>Person sign-in</td><td><code>{BASE_URL}/me/callback</code></td></tr>
+          <tr><td>Link GitHub</td><td><code>{BASE_URL}/me/link/github/callback</code></td></tr>
+          <tr><td>Link Google</td><td><code>{BASE_URL}/me/link/google/callback</code></td></tr>
+          <tr><td>Link Microsoft</td><td><code>{BASE_URL}/me/link/microsoft/callback</code></td></tr>
+        </tbody>
+      </table></div>
+      <p>Configure the IdP with <code>OPENRESOLVE_OIDC_ISSUER</code>, <code>OPENRESOLVE_OIDC_CLIENT_ID</code> and <code>OPENRESOLVE_OIDC_CLIENT_SECRET</code>. <code>OPENRESOLVE_OIDC_SUBJECT_CLAIM</code> (default <code>sub</code>) names the claim that equals the SCIM <code>externalId</code>. Each link provider takes its own OAuth client ID and secret, for example <code>OPENRESOLVE_GITHUB_OAUTH_CLIENT_ID</code>. The <a href="https://github.com/PawanPatil19/openresolve#person-sso-and-self-service-linking">README</a> has the full setup for Okta, Entra, Google and GitHub.</p>
+
+      <h2 id="admin">Admin console</h2>
+      <p>The console at <code>/admin</code> shows people and their identities, the unmapped and conflict queues, and the audit log of link events and lookups. Admins can create A1 links with a justification and resolve conflicts. In this MVP it signs in with the shared <code>OPENRESOLVE_ADMIN_TOKEN</code>.</p>
+
+      <h2 id="deploy">Deployment</h2>
+      <p>OpenResolve is one stateless FastAPI service plus a database. Use the included <code>Dockerfile</code> and Postgres through <code>OPENRESOLVE_DATABASE_URL</code>.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>OPENRESOLVE_DEV_MODE</code></td><td>Set to <code>0</code> anywhere real. The app then refuses to start while any secret still has its dev default.</td></tr>
+          <tr><td><code>OPENRESOLVE_DATABASE_URL</code></td><td>SQLAlchemy URL, for example <code>postgresql+psycopg://…</code>.</td></tr>
+          <tr><td><code>OPENRESOLVE_HMAC_KEY</code></td><td>Key for the email HMAC used for matching.</td></tr>
+          <tr><td><code>OPENRESOLVE_FERNET_KEY</code></td><td>Key that encrypts stored emails.</td></tr>
+          <tr><td><code>OPENRESOLVE_SCIM_TOKEN</code></td><td>Bearer token your IdP uses for SCIM.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TOKEN</code></td><td>Admin console sign-in token.</td></tr>
+          <tr><td><code>OPENRESOLVE_BASE_URL</code></td><td>Public URL, used for OAuth redirects.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Run a single replica for now: OAuth states, quotas and sessions are held in memory.</p>
+
+      <h2 id="security">Security model</h2>
+      <ul>
+        <li>Not-found and not-permitted return the same <code>404</code>, so clients cannot enumerate the directory.</li>
+        <li>A request may raise the client's assurance floor but never lower it.</li>
+        <li>Frozen, revoked, suspended and deprovisioned records are never resolvable.</li>
+        <li>Emails are stored only as a keyed HMAC for matching and as encrypted ciphertext.</li>
+        <li>Every lookup is written to <code>access_log</code> with client, purpose and result, and every link change to <code>link_event</code>.</li>
+        <li>The OAuth link <code>state</code> is signed, single-use, expires after 10 minutes and is bound to the signed-in person.</li>
+      </ul>
+
+      <h2 id="status">Status and gaps</h2>
+      <p>OpenResolve is an early MVP. The main gaps before production use:</p>
+      <ul>
+        <li>Resolve clients use static bearer tokens. Workload OIDC (GitHub Actions, GKE) is designed but not built.</li>
+        <li>In-memory states, quotas and sessions limit it to one replica.</li>
+        <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
+        <li>Email encryption uses a local Fernet key rather than KMS.</li>
+        <li>Outbox events are not yet published to Pub/Sub or webhooks.</li>
+        <li>Not built yet: Jira, PagerDuty and GitLab providers, a Python SDK, OPA/Cedar policy.</li>
+      </ul>
+      <p>Follow progress and open issues on <a href="https://github.com/PawanPatil19/openresolve">GitHub</a>.</p>
+    </article>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      <span>OpenResolve · Apache-2.0</span>
+      <span><a href="/">Home</a> · <a href="https://github.com/PawanPatil19/openresolve">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>
