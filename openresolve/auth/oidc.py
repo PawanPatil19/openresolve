@@ -65,11 +65,13 @@ def clear_caches() -> None:
         _cache.clear()
 
 
-def _get_json(http: httpx.Client, url: str, *, force: bool = False) -> dict:
+def _get_json(http: httpx.Client, url: str, *, force: bool = False, min_age: float = 0) -> dict:
+    """GET a JSON object, cached for ``CACHE_TTL_SECONDS``. ``force`` refetches, but only when the cached
+    copy is at least ``min_age`` seconds old (so callers can bound refetches that a caller can trigger)."""
     now = time.time()
     with _cache_lock:
         hit = _cache.get(url)
-        if hit and not force and hit[0] > now:
+        if hit and hit[0] > now and (not force or now - (hit[0] - CACHE_TTL_SECONDS) < min_age):
             return hit[1]
     try:
         r = http.get(url, headers={"Accept": "application/json"})
@@ -82,6 +84,42 @@ def _get_json(http: httpx.Client, url: str, *, force: bool = False) -> dict:
     with _cache_lock:
         _cache[url] = (now + CACHE_TTL_SECONDS, data)
     return data
+
+
+def discovery_url(issuer: str) -> str:
+    return issuer.rstrip("/") + "/.well-known/openid-configuration"
+
+
+def discover(http: httpx.Client, issuer: str, required: tuple[str, ...] = ("issuer", "jwks_uri")) -> dict:
+    """The issuer's discovery document, checked to have non-empty string values for ``required``."""
+    md = _get_json(http, discovery_url(issuer))
+    for k in required:
+        if not isinstance(md.get(k), str) or not md[k]:
+            raise OIDCError(f"discovery document is missing {k}")
+    return md
+
+
+def signing_key(http: httpx.Client, jwks_uri: str, kid: str | None, alg: str, *, refetch_min_age: float = 0):
+    """The public key in ``jwks_uri`` that signed a token with header ``kid`` / ``alg``.
+
+    An unknown ``kid`` refetches the JWKS once (keys may have rotated), at most every
+    ``refetch_min_age`` seconds. A token without ``kid`` is accepted only when the set has one key.
+    """
+    for force in (False, True):
+        jwks = _get_json(http, jwks_uri, force=force, min_age=refetch_min_age)
+        try:
+            keyset = jwt.PyJWKSet.from_dict(jwks)
+        except jwt.PyJWKError as e:
+            raise OIDCError("provider JWKS is invalid") from e
+        candidates = [k for k in keyset.keys if (kid is None or k.key_id == kid)]
+        if kid is None and len(candidates) != 1:
+            candidates = []  # no kid and several keys: ambiguous, refuse rather than guess
+        if candidates:
+            key = candidates[0]
+            if key.algorithm_name != alg:  # e.g. an "oct" (HMAC) key, or RSA key with an ES256 header
+                raise OIDCError("signing key does not match the token algorithm")
+            return key.key
+    raise OIDCError("token signed with an unknown key")
 
 
 # --------------------------------------------------------------------------- PKCE / randomness
@@ -119,14 +157,10 @@ class OIDCProvider:
     # ---- discovery
     @property
     def discovery_url(self) -> str:
-        return self.issuer.rstrip("/") + "/.well-known/openid-configuration"
+        return discovery_url(self.issuer)
 
     def metadata(self) -> dict:
-        md = _get_json(self.http, self.discovery_url)
-        for k in ("issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"):
-            if not isinstance(md.get(k), str) or not md[k]:
-                raise OIDCError(f"discovery document is missing {k}")
-        return md
+        return discover(self.http, self.issuer, ("issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"))
 
     # ---- step 1: redirect
     def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
@@ -156,22 +190,7 @@ class OIDCProvider:
 
     # ---- step 3: verify
     def _signing_key(self, kid: str | None, alg: str):
-        md = self.metadata()
-        for force in (False, True):  # unknown kid: keys may have rotated, refetch once
-            jwks = _get_json(self.http, md["jwks_uri"], force=force)
-            try:
-                keyset = jwt.PyJWKSet.from_dict(jwks)
-            except jwt.PyJWKError as e:
-                raise OIDCError("provider JWKS is invalid") from e
-            candidates = [k for k in keyset.keys if (kid is None or k.key_id == kid)]
-            if kid is None and len(candidates) != 1:
-                candidates = []  # no kid and several keys: ambiguous, refuse rather than guess
-            if candidates:
-                key = candidates[0]
-                if key.algorithm_name != alg:  # e.g. an "oct" (HMAC) key, or RSA key with an ES256 header
-                    raise OIDCError("signing key does not match the token algorithm")
-                return key.key
-        raise OIDCError("ID token signed with an unknown key")
+        return signing_key(self.http, self.metadata()["jwks_uri"], kid, alg)
 
     def verify_id_token(self, id_token: str, *, nonce: str, now: float | None = None) -> dict:
         try:

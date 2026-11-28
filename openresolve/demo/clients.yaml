@@ -7,7 +7,19 @@
 #   - id: ci-notifier
 #     token_sha256: 3b5d...               # or a list of two hashes while you rotate
 #
-# Production target: workload OIDC (GitHub Actions / GKE) instead of static tokens.
+# Better for CI: no stored secret at all. The job signs in with its GitHub Actions OIDC token, and the
+# `oidc` block says which tokens belong to this client (every claim must match; exact or fnmatch glob).
+# For GitHub's issuer an exact repository_owner or repository_owner_id is required. A client may have
+# both token_sha256 and oidc. See docs/github-action.md.
+#
+#   - id: ci-notifier
+#     oidc:
+#       issuer: https://token.actions.githubusercontent.com
+#       audience: openresolve
+#       claims:
+#         repository_owner: acme
+#         repository: "acme/*"
+#         ref: refs/heads/main
 clients:
   - id: ci-notifier
     dev_token: dev-ci-notifier-token

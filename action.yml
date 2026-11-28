@@ -1,0 +1,72 @@
+name: OpenResolve resolve
+description: Find a GitHub user's account in another tool (Slack, Google, Microsoft) through your OpenResolve server.
+author: OpenResolve
+branding:
+  icon: users
+  color: blue
+
+inputs:
+  url:
+    description: Base URL of your OpenResolve server, e.g. https://identity.example.com
+    required: true
+  to:
+    description: Target provider, e.g. slack, google or microsoft.
+    required: true
+  purpose:
+    description: Why you resolve. Must be one of the client's purposes in the server's clients file.
+    required: true
+  from:
+    description: The subject ref. Defaults to the user who triggered the run (immutable numeric id).
+    required: false
+    default: github:${{ github.actor_id }}
+  audience:
+    description: Audience of the GitHub OIDC token. Must match the client's oidc.audience.
+    required: false
+    default: openresolve
+  token:
+    description: >-
+      Optional static client token. If empty, the action requests a GitHub OIDC token, which needs
+      `permissions: id-token: write` on the job.
+    required: false
+    default: ""
+  min-assurance:
+    description: Optional assurance floor for this request (A1, A2 or A3). It can only raise the client's floor.
+    required: false
+    default: ""
+  fail-on-miss:
+    description: Fail the step when there is no match. By default a miss sets found=false and succeeds.
+    required: false
+    default: "false"
+
+outputs:
+  found:
+    description: "true if the person was found, else false."
+    value: ${{ steps.resolve.outputs.found }}
+  ref:
+    description: The target account as provider:tenant:external_id, e.g. slack:T0ACME:U0ALICE.
+    value: ${{ steps.resolve.outputs.ref }}
+  external-id:
+    description: The target account's id, e.g. the Slack user id U0ALICE. Use this to message the person.
+    value: ${{ steps.resolve.outputs.external-id }}
+  handle:
+    description: Cached display handle. It can change; do not use it as a key.
+    value: ${{ steps.resolve.outputs.handle }}
+  assurance:
+    description: Assurance of the answer (A1, A2 or A3).
+    value: ${{ steps.resolve.outputs.assurance }}
+
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        OR_URL: ${{ inputs.url }}
+        OR_TO: ${{ inputs.to }}
+        OR_PURPOSE: ${{ inputs.purpose }}
+        OR_FROM: ${{ inputs.from }}
+        OR_AUDIENCE: ${{ inputs.audience }}
+        OR_TOKEN: ${{ inputs.token }}
+        OR_MIN_ASSURANCE: ${{ inputs.min-assurance }}
+        OR_FAIL_ON_MISS: ${{ inputs.fail-on-miss }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action_resolve.sh"

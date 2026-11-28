@@ -6,7 +6,7 @@ Uses the OpenResolve Python client (`pip install openresolve`; it only depends o
 Inputs come from the GitHub Actions environment or CLI flags:
   GITHUB_ACTOR_ID, GITHUB_REPOSITORY, GITHUB_RUN_ID   (set by Actions)
   OPENRESOLVE_URL          resolve API base URL   (default http://localhost:8000)
-  OPENRESOLVE_TOKEN        bearer token; MVP: the client's dev token. Production: the job's OIDC token.
+  OPENRESOLVE_TOKEN        bearer token: a static client token, or the job's GitHub OIDC token
   SLACK_NOTIFY_URL   notification service; if unset, the message is printed instead
   FALLBACK_CHANNEL   where to post when the author is not resolvable (default #ci-failures)
 

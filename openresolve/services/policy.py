@@ -11,12 +11,16 @@ import hmac
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import yaml
 
+from openresolve.auth.workload import OIDCAuthenticator, OIDCRule, looks_like_jwt, parse_rule
 from openresolve.config import settings
 from openresolve.models import ASSURANCE_RANK
+
+if TYPE_CHECKING:
+    import httpx
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,8 @@ class Client:
     # SHA-256 hex digests of the client's tokens. More than one lets you rotate without downtime:
     # add the new hash, roll the callers, then remove the old one.
     token_hashes: frozenset[str] = frozenset()
+    # Workload OIDC: which tokens (e.g. GitHub Actions jobs) sign in as this client. See auth/workload.py.
+    oidc: OIDCRule | None = None
 
 
 def hash_token(token: str) -> str:
@@ -41,12 +47,10 @@ def hash_token(token: str) -> str:
 
 
 class Authenticator(Protocol):
-    """Maps a bearer credential to a client id.
+    """Maps a bearer credential to a client id, or None.
 
-    Production: verify a workload OIDC token (GitHub Actions OIDC, GKE workload identity):
-    check signature against the issuer JWKS, `iss`, `aud`, `exp`, then map claims such as
-    `sub` / `repository` (e.g. `repo:acme/api:ref:refs/heads/main`) to a client id.
-    Today `StaticTokenAuthenticator` checks hashed static tokens (`token_sha256`).
+    The default is `CompositeAuthenticator`: workload OIDC tokens (`OIDCAuthenticator`) first, then
+    hashed static tokens (`StaticTokenAuthenticator`).
     """
 
     def client_id_for(self, token: str) -> str | None: ...
@@ -79,6 +83,21 @@ class StaticTokenAuthenticator:
         return found
 
 
+class CompositeAuthenticator:
+    """A bearer that looks like a JWT is checked as a workload OIDC token first. Anything else, or a JWT
+    that no `oidc` rule accepts, is checked against the static tokens."""
+
+    def __init__(self, oidc: Authenticator, static: Authenticator):
+        self.oidc = oidc
+        self.static = static
+
+    def client_id_for(self, token: str) -> str | None:
+        if looks_like_jwt(token):
+            cid = self.oidc.client_id_for(token)
+            if cid:
+                return cid
+        return self.static.client_id_for(token)
+
 
 def _reject_shared_credentials(clients: list[Client]) -> None:
     """A token (or its hash) registered under two clients would log in as whichever was checked last."""
@@ -94,10 +113,14 @@ def _reject_shared_credentials(clients: list[Client]) -> None:
 class ClientRegistry:
     """Registered clients plus the authenticator and the in-process policy."""
 
-    def __init__(self, clients: list[Client], authenticator: Authenticator | None = None):
+    def __init__(self, clients: list[Client], authenticator: Authenticator | None = None, *,
+                 http: httpx.Client | None = None):
+        """`http` fetches OIDC issuers' discovery documents and keys (default: the shared client)."""
         _reject_shared_credentials(clients)
         self.clients: dict[str, Client] = {c.id: c for c in clients}
-        self.authenticator: Authenticator = authenticator or StaticTokenAuthenticator(self.clients)
+        self.authenticator: Authenticator = authenticator or CompositeAuthenticator(
+            OIDCAuthenticator([(c.id, c.oidc) for c in self.clients.values() if c.oidc], http=http),
+            StaticTokenAuthenticator(self.clients))
 
     def get(self, client_id: str) -> Client | None:
         return self.clients.get(client_id)
@@ -137,6 +160,7 @@ def _parse_client(raw: dict) -> Client:
         dev_token=_parse_dev_token(raw.get("dev_token"), raw.get("id")),
         events=_parse_bool(raw.get("events", False), raw.get("id"), "events"),
         token_hashes=_parse_hashes(raw.get("token_sha256"), raw.get("id")),
+        oidc=None if raw.get("oidc") is None else parse_rule(raw["oidc"], raw.get("id")),
     )
 
 
@@ -173,10 +197,10 @@ def check_registry_for_production(registry: ClientRegistry) -> None:
             "(generate one with: python -m openresolve.tokens).")
 
 
-def load_registry(path: Path | str | None = None) -> ClientRegistry:
-    """Load clients.yaml into a registry."""
+def load_registry(path: Path | str | None = None, *, http: httpx.Client | None = None) -> ClientRegistry:
+    """Load clients.yaml into a registry. `http` is for fetching OIDC issuer keys (tests pass a fake)."""
     data = yaml.safe_load(Path(path or settings.clients_file).read_text()) or {}
-    return ClientRegistry([_parse_client(c) for c in data.get("clients") or []])
+    return ClientRegistry([_parse_client(c) for c in data.get("clients") or []], http=http)
 
 
 _registry: ClientRegistry | None = None

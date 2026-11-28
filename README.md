@@ -48,6 +48,25 @@ if person:
     print(person.external_id, person.handle, person.assurance)
 ```
 
+**From GitHub Actions**, with the action in this repo. The job signs in with its GitHub OIDC token, so
+there is no OpenResolve secret to store:
+
+```yaml
+permissions:
+  id-token: write
+steps:
+  - id: who
+    uses: PawanPatil19/openresolve@main   # pin a tag or commit sha
+    with:
+      url: https://openresolve.example.com
+      to: slack
+      purpose: ci-failure-notification
+  # then use ${{ steps.who.outputs.found }} and ${{ steps.who.outputs.external-id }}
+```
+
+See [docs/github-action.md](docs/github-action.md) for the inputs, the server's `oidc` client block, and a
+full example that DMs the commit author on Slack.
+
 **Over HTTP**, from any language:
 
 ```bash
@@ -112,6 +131,8 @@ Tests: `python -m pytest -q`
 | Change feed `/v1/events` (read-only view of the outbox) | `openresolve/api/events.py` |
 | Python SDK (`from openresolve import Client`) | `openresolve/client/` |
 | Client scopes, purposes, min assurance, events access, quotas | `openresolve/demo/clients.yaml` (demo; set `OPENRESOLVE_CLIENTS_FILE` for your own), `openresolve/services/policy.py`, `openresolve/services/quotas.py` |
+| Client auth: workload OIDC tokens (GitHub Actions) or hashed static tokens | `openresolve/auth/workload.py`, `openresolve/services/policy.py` |
+| GitHub Action `OpenResolve resolve` | `action.yml`, `scripts/action_resolve.sh`, [docs/github-action.md](docs/github-action.md) |
 | Audit: `link_event`, `access_log`, outbox events, person notifications | `openresolve/services/audit.py` |
 | Admin console: people, identities, unmapped/conflict queues, audit | `openresolve/ui/` |
 
@@ -189,7 +210,6 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 
 | Stub | Production path |
 |---|---|
-| Static bearer tokens per client, stored as SHA-256 hashes (`token_sha256`) | Workload OIDC (GitHub Actions, GKE). The seam is the `Authenticator` class in `policy.py` |
 | Mock providers loaded from `openresolve/providers/fixtures.json` (the default, `OPENRESOLVE_PROVIDER_MODE=mock`) | Live clients for GitHub, Slack, Google Workspace and Microsoft Entra are built in (see [Providers](#providers)). Still missing: minting the Google token from a service account inside the service, and webhook/event-driven sync instead of polling |
 | Dev login page and stub link pages when SSO / OAuth clients are unset (`OPENRESOLVE_DEV_MODE=1` only) | Real OIDC SSO + GitHub / Google / Microsoft OAuth, see [Person SSO and self-service linking](#person-sso-and-self-service-linking) |
 | Fernet with a dev key | KMS envelope encryption |
@@ -202,8 +222,11 @@ The link `state` is signed, expires after 10 minutes, is bound to the session pe
 OpenResolve is an **early MVP**. It is not production-ready yet. Known gaps:
 
 **Security / deployment**
-- Resolve clients authenticate with static bearer tokens. The clients file stores only their SHA-256 hashes
-  (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate. Workload OIDC (GitHub Actions, GKE) is designed but not built (`Authenticator` seam in `policy.py`).
+- Resolve clients authenticate with a workload OIDC token or a static bearer token. GitHub Actions OIDC is
+  built: a client's `oidc` block lists the issuer, audience and claims to match (see
+  [docs/github-action.md](docs/github-action.md)). Other issuers, such as GKE, use the same block if they
+  publish discovery and JWKS. The tests use a fake issuer, not GitHub itself. Static tokens are stored as SHA-256 hashes
+  (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate.
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
   its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
 - Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.

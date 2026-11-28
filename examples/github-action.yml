@@ -1,10 +1,14 @@
-# Example: notify the commit author on Slack when CI fails.
+# Example: DM the commit author on Slack when CI fails, or post to a channel if they are not found.
+# The job signs in to OpenResolve with its GitHub OIDC token, so there is no OpenResolve secret to store.
+# Server side, register a client with an `oidc` block; see docs/github-action.md.
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
-  id-token: write   # lets the job request a GitHub Actions OIDC token for the resolve API
+  id-token: write   # lets the job request a GitHub Actions OIDC token for OpenResolve
 
 jobs:
   test:
@@ -13,20 +17,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: make test
 
-      - name: Notify author of failure
+      - name: Find the author on Slack
+        id: who
         if: failure()
-        env:
-          OPENRESOLVE_URL: https://identity.internal.example.com
-          GITHUB_ACTOR_ID: ${{ github.actor_id }}   # immutable numeric id, not the login
-          SLACK_NOTIFY_URL: ${{ secrets.SLACK_NOTIFY_URL }}
-          FALLBACK_CHANNEL: "#ci-failures"
-          # MVP: the server only accepts static dev tokens, so use a repository secret:
-          OPENRESOLVE_TOKEN: ${{ secrets.OPENRESOLVE_CI_NOTIFIER_TOKEN }}
-        run: |
-          # Production (not in the MVP): exchange for a short-lived OIDC token instead of a secret.
-          # The server verifies it against GitHub's JWKS and maps `repository`/`sub` to a client id.
-          # OPENRESOLVE_TOKEN=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-          #   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=openresolve" | jq -r .value)
-          # Installs only the Python client (its sole dependency is httpx); `pip install openresolve` once published.
-          pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"
-          python examples/ci_notifier.py --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
+        uses: PawanPatil19/openresolve@main   # pin a tag or commit sha in real workflows
+        with:
+          url: https://identity.example.com
+          to: slack
+          purpose: ci-failure-notification
+          # from defaults to github:${{ github.actor_id }} (immutable numeric id, not the login)
+
+      - name: Tell them, or the channel
+        if: failure()
+        uses: slackapi/slack-github-action@v2.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }}   # Slack app bot token with chat:write
+          payload: |
+            channel: ${{ steps.who.outputs.found == 'true' && steps.who.outputs.external-id || vars.CI_FAILURES_CHANNEL_ID }}
+            text: "CI failed on ${{ github.repository }}@${{ github.ref_name }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
