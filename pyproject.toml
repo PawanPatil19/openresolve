@@ -39,7 +39,7 @@ version = { attr = "openresolve._version.__version__" }
 include = ["openresolve*"]
 
 [tool.setuptools.package-data]
-openresolve = ["py.typed", "ui/templates/*", "ui/templates/me/*", "ui/static/*", "providers/*.json"]
+openresolve = ["py.typed", "ui/templates/*", "ui/templates/me/*", "ui/static/*", "providers/*.json", "demo/*.yaml"]
 
 [tool.ruff]
 line-length = 120

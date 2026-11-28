@@ -122,7 +122,7 @@ if person:
           <h2>One question, from any code</h2>
           <p class="section-lead tight">Use the Python SDK or call the REST API from any language: CI jobs, chat bots, on-call tools, internal services and scripts.</p>
           <ul class="check">
-            <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in <code>config/clients.yaml</code>.</li>
+            <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in a clients file you keep in Git.</li>
             <li><strong>Quotas per client.</strong> Over-limit requests get <code>429</code> with <code>Retry-After</code>.</li>
             <li><strong>Caching that stays correct.</strong> Every answer carries <code>fresh_until</code>, and the <code>/v1/events</code> feed tells your code when to drop a cached answer early.</li>
             <li><strong>Batteries in the SDK.</strong> Typed sync and async clients with retries, backoff, an LRU cache and revocation sync. Its only dependency is <code>httpx</code>.</li>

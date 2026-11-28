@@ -54,7 +54,7 @@ class UnexpectedResponseError(OpenResolveError):
 class EventsNotEnabledError(OpenResolveError):
     """This client is not granted the revocation feed (`GET /v1/events` answered 404).
 
-    Ask the OpenResolve operator to set `events: true` for this client in `config/clients.yaml`, or
+    Ask the OpenResolve operator to set `events: true` for this client in the clients file, or
     keep cached answers short-lived (for example `Client(..., cache_max_ttl=60)`) so revocations take
     effect quickly without the feed.
     """

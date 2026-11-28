@@ -198,7 +198,7 @@ client.close()                                               <span class="c"># o
       </table></div>
 
       <h2 id="clients">Clients and policy</h2>
-      <p>Every caller is a registered client in <code>config/clients.yaml</code> (or the file named by <code>OPENRESOLVE_CLIENTS_FILE</code>). Keep it in Git and change it through review.</p>
+      <p>Every caller is a registered client in the clients file named by <code>OPENRESOLVE_CLIENTS_FILE</code>. Without it the server uses the bundled demo file, <code>openresolve/demo/clients.yaml</code>. Keep your own file in Git and change it through review.</p>
 <pre>clients:
   - id: ci-notifier
     dev_token: dev-ci-notifier-token     <span class="c"># MVP only, see Status</span>
