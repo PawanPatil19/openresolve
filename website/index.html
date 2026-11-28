@@ -6,7 +6,7 @@
   <title>OpenResolve: open-source identity resolution</title>
   <meta name="description" content="OpenResolve is an open-source, self-hosted identity resolver. Ask who a person is in another tool, such as GitHub to Slack, and get an answer linked on immutable IDs, with an assurance level, through a scoped and audited API.">
   <meta property="og:title" content="OpenResolve: who is this person in that tool?">
-  <meta property="og:description" content="Open-source, self-hosted identity resolution across GitHub, Slack, Google, Microsoft and your IdP. REST API, with a Python SDK on the way.">
+  <meta property="og:description" content="Open-source, self-hosted identity resolution across GitHub, Slack, Google, Microsoft and your IdP. REST API and Python SDK.">
   <meta property="og:type" content="website">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/styles.css">
@@ -31,17 +31,21 @@
       <div class="wrap">
         <span class="eyebrow">Open source · Apache-2.0 · Self-hosted</span>
         <h1>Who is this person in that tool?</h1>
-        <p class="lead">OpenResolve maps one person across GitHub, Slack, Google, Microsoft and your IdP on immutable IDs. Your code asks a single question through a REST API and gets a trustworthy, audited answer.</p>
+        <p class="lead">OpenResolve maps one person across GitHub, Slack, Google, Microsoft and your IdP on immutable IDs. Your code asks a single question through a REST API or the Python SDK and gets a trustworthy, audited answer.</p>
         <div class="cta">
           <a class="btn primary" href="/docs#quickstart">Get started</a>
           <a class="btn" href="https://github.com/PawanPatil19/openresolve">View on GitHub</a>
         </div>
-<pre><span class="c"># CI failed for GitHub user 1001. Which Slack user gets the DM?</span>
-curl -s https://openresolve.internal/v1/resolve \
-  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
-  -d '{"from":"github:1001","to":"slack","purpose":"ci-failure-notification"}'
+<pre><span class="c"># CI failed for GitHub user 12345. Which Slack user gets the DM?</span>
+from openresolve import Client
 
-{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}</pre>
+client = Client("https://openresolve.internal", token="...",
+                purpose="ci-failure-notification")
+person = client.resolve("github:12345", to="slack")  <span class="c"># None if no answer</span>
+
+if person:
+    person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
+    person.assurance  <span class="c"># Assurance.A3</span></pre>
       </div>
     </section>
 
@@ -79,7 +83,7 @@ curl -s https://openresolve.internal/v1/resolve \
           <div class="card"><div class="icon">A3</div><h3>Assurance levels</h3><p>Every answer says how it was linked. Clients set a minimum, and a request can raise that floor but never lower it.</p></div>
           <div class="card"><div class="icon">⌁</div><h3>Scoped, not listed</h3><p>Clients resolve one subject for a declared purpose. Not-found and not-permitted return the same 404, so nobody can enumerate the directory.</p></div>
           <div class="card"><div class="icon">⎘</div><h3>Audit everything</h3><p>Every link change and every lookup is recorded. People can see which tools resolved them on their own <code>/me</code> page.</p></div>
-          <div class="card"><div class="icon">⏻</div><h3>Offboarding cascade</h3><p>Deprovisioning in the IdP revokes every link at once and emits a <code>person.deprovisioned</code> event.</p></div>
+          <div class="card"><div class="icon">⏻</div><h3>Offboarding cascade</h3><p>Deprovisioning in the IdP revokes every link at once and publishes a <code>person.deprovisioned</code> event on the change feed.</p></div>
           <div class="card"><div class="icon">⚑</div><h3>Conflicts freeze</h3><p>A second claim on an account freezes the link and sends it to a review queue instead of guessing.</p></div>
         </div>
       </div>
@@ -89,50 +93,53 @@ curl -s https://openresolve.internal/v1/resolve \
       <div class="wrap two">
         <div>
           <h2>One question, from any code</h2>
-          <p class="section-lead tight">Call the REST API from a CI job, a chat bot, an incident tool or a backend service. Batch up to 50 subjects in one request.</p>
+          <p class="section-lead tight">Use the Python SDK or call the REST API from any language: CI jobs, chat bots, on-call tools, internal services and scripts.</p>
           <ul class="check">
             <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in <code>config/clients.yaml</code>.</li>
             <li><strong>Quotas per client.</strong> Over-limit requests get <code>429</code> with <code>Retry-After</code>.</li>
-            <li><strong>Freshness built in.</strong> Every answer carries <code>fresh_until</code> so you know how long to cache it.</li>
+            <li><strong>Caching that stays correct.</strong> Every answer carries <code>fresh_until</code>, and the <code>/v1/events</code> feed tells your code when to drop a cached answer early.</li>
+            <li><strong>Batteries in the SDK.</strong> Typed sync and async clients with retries, backoff, an LRU cache and revocation sync. Its only dependency is <code>httpx</code>.</li>
           </ul>
         </div>
         <div>
           <div class="tabs" role="tablist">
-            <button class="tab" role="tab" aria-selected="true" aria-controls="p-curl" id="t-curl">curl</button>
-            <button class="tab" role="tab" aria-selected="false" aria-controls="p-py" id="t-py">Python</button>
+            <button class="tab" role="tab" aria-selected="true" aria-controls="p-py" id="t-py">Python SDK</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="p-batch" id="t-batch">Batch</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="p-curl" id="t-curl">curl</button>
           </div>
-<pre class="panel" id="p-curl" role="tabpanel" aria-labelledby="t-curl">curl -s $OPENRESOLVE_URL/v1/resolve \
+<pre class="panel" id="p-py" role="tabpanel" aria-labelledby="t-py">import os
+from openresolve import Client
+
+with Client(os.environ["OPENRESOLVE_URL"],
+            token=os.environ["OPENRESOLVE_TOKEN"],
+            purpose="ci-failure-notification") as client:
+    person = client.resolve("github:12345", to="slack",
+                            min_assurance="A2")
+    if person is None:
+        ...  # not linked, or not permitted
+    else:
+        dm(person.external_id)  # "U0ALICE"</pre>
+<pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>client = Client(url, token=token, purpose="ci-failure-notification")
+
+results = client.resolve_many(
+    ["github:12345", "github:67890"], to="slack"
+)
+<span class="c"># {"github:12345": Resolution(...), "github:67890": None}</span>
+
+<span class="c"># With events: true for this client, poll every 30-60s</span>
+<span class="c"># to evict revoked answers from the cache</span>
+client.sync_revocations()</pre>
+<pre class="panel" id="p-curl" role="tabpanel" aria-labelledby="t-curl" hidden>curl -s $OPENRESOLVE_URL/v1/resolve \
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "from": "github:1001",
+    "from": "github:12345",
     "to": "slack",
     "purpose": "ci-failure-notification"
-  }'</pre>
-<pre class="panel" id="p-py" role="tabpanel" aria-labelledby="t-py" hidden>import os, httpx
-
-resp = httpx.post(
-    f"{os.environ['OPENRESOLVE_URL']}/v1/resolve",
-    headers={"Authorization": f"Bearer {os.environ['OPENRESOLVE_TOKEN']}"},
-    json={"from": "github:1001", "to": "slack",
-          "purpose": "ci-failure-notification"},
-)
-if resp.status_code == 404:
-    person = None  # not linked, or not permitted
-else:
-    resp.raise_for_status()
-    person = resp.json()  # {"ref": "slack:T0ACME:U0ALICE", ...}</pre>
-<pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>curl -s $OPENRESOLVE_URL/v1/resolve:batch \
-  -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "to": "slack",
-    "purpose": "ci-failure-notification",
-    "subjects": ["github:1001", "github:1002"]
   }'
 
-{"results": [{"ref": "slack:T0ACME:U0ALICE", ...}, null]}</pre>
+{"ref":"slack:T0ACME:U0ALICE","handle":"alice",
+ "assurance":"A3","fresh_until":"..."}</pre>
         </div>
       </div>
     </section>
@@ -172,7 +179,8 @@ else:
         <div class="banner">
           <h2>Run it in about a minute</h2>
           <p>Python 3.11+ and SQLite. Seed a demo company with mock GitHub and Slack, then resolve your first person.</p>
-<pre class="banner-code">pip install -e ".[dev]"
+<pre class="banner-code">git clone https://github.com/PawanPatil19/openresolve && cd openresolve
+pip install -e ".[server,dev]"
 python -m openresolve.seed
 uvicorn openresolve.main:app --port 8000</pre>
           <div class="cta">
