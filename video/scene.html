@@ -104,12 +104,12 @@ function logo(cx, cy, size) {
   ctx.restore();
 }
 // Section label, e.g. "01 — The problem".
-function kicker(n, s, t, a) {
-  enter(t, a, () => {
+function kicker(n, s, t, a, b) {
+  alpha(1 - inOut(prog(t, b - 0.45, b)), () => enter(t, a, () => {
     text(n, 160, 150, { size: 22, weight: 600, color: C.accent, font: MONO });
     ctx.fillStyle = C.line; ctx.fillRect(208, 142, 40, 1.5);
     text(s.toUpperCase(), 264, 150, { size: 22, weight: 600, color: C.muted, spacing: 3 });
-  }, 10);
+  }, 10));
 }
 function caption(s, t, a, b) {
   const k = Math.min(rev(t, a, 0.5), 1 - inOut(prog(t, b - 0.35, b)));
@@ -192,7 +192,7 @@ function sceneLogo(t) {
 // ---- 8-16: the problem ----------------------------------------------------------------------
 function sceneProblem(t) {
   const S = 8;
-  kicker('01', 'The problem', t, S + 0.2);
+  kicker('01', 'The problem', t, S + 0.2, 16);
   scene(t, SCENES.problem, () => {
     // CI run panel
     enter(t, S + 0.3, () => {
@@ -241,7 +241,7 @@ function sceneProblem(t) {
 // ---- 16-22: the usual fixes -----------------------------------------------------------------
 function sceneFixes(t) {
   const S = 16;
-  kicker('02', 'Today’s workarounds', t, S + 0.2);
+  kicker('02', 'Today’s workarounds', t, S + 0.2, 20.2);
   scene(t, [S, 20.2], () => {
     const rows = [
       ['users.yaml', 'A hand-kept mapping file', 'Stale'],
@@ -356,7 +356,7 @@ const CODE = [
 ];
 function sceneCode(t) {
   const S = 32;
-  kicker('03', 'One call, from any code', t, S + 0.2);
+  kicker('03', 'One call, from any code', t, S + 0.2, 40);
   scene(t, SCENES.code, () => {
     enter(t, S + 0.2, () => {
       const x = 160, y = 230, w = 980, h = 560;
@@ -381,8 +381,8 @@ function sceneCode(t) {
       ctx.fillStyle = C.border; ctx.fillRect(x, y + 420, w, 1);
       text('OUTPUT', x + 44, y + 458, { size: 18, weight: 600, color: C.dim, spacing: 2 });
       enter(t, 35.5, () => {
-        text('Resolution(ref="slack:T0ACME:U0ALICE", handle="alice",', x + 44, y + 496, { size: 22, color: C.fg, font: MONO });
-        text('           assurance=A3, fresh_until=…)', x + 44, y + 528, { size: 22, color: C.muted, font: MONO });
+        text("Resolution(ref='slack:T0ACME:U0ALICE', external_id='U0ALICE',", x + 44, y + 496, { size: 22, color: C.fg, font: MONO });
+        text("           handle='alice', assurance=Assurance.A3, …)", x + 44, y + 528, { size: 22, color: C.muted, font: MONO });
       }, 6, 0.5);
     });
     enter(t, 36.0, () => {
@@ -406,7 +406,7 @@ function sceneCode(t) {
 // ---- 40-46: trust + offboarding -------------------------------------------------------------
 function sceneTrust(t) {
   const S = 40, cx = 960, cy = 610;
-  kicker('04', 'Built for a sensitive graph', t, S + 0.2);
+  kicker('04', 'Built for a sensitive graph', t, S + 0.2, 46);
   scene(t, SCENES.trust, () => {
     const chips = ['Purpose-scoped', 'Quota-limited', 'Every lookup audited', 'No enumeration'];
     const widths = chips.map((c) => measure(c, 24, 500, SANS) + 52);
@@ -427,18 +427,19 @@ function sceneTrust(t) {
         const px = cx + pts[i][0] * 560, py = cy + pts[i][1] * 150;
         const x0 = cx + pts[i][0] * 220, y0 = cy + pts[i][1] * 40;
         const x1 = px - pts[i][0] * 150;
-        link(x0, y0, x1, py, 1, cut > 0 ? `rgba(248,113,113,${0.6 * (1 - cut) + 0.15})` : 'rgba(129,140,248,0.55)', cut > 0 ? [6, 8] : null);
+        const lc = `rgba(${Math.round(lerp(129, 248, cut))},${Math.round(lerp(140, 113, cut))},${Math.round(lerp(248, 113, cut))},${lerp(0.55, 0.15, cut)})`;
+        link(x0, y0, x1, py, 1, lc, cut > 0 ? [lerp(40, 6, cut), lerp(0, 8, cut)] : null);
         alpha(1 - 0.55 * cut, () => {
           const w = 280, h = 76;
-          panel(px - w / 2, py - h / 2, w, h, { stroke: cut > 0.5 ? 'rgba(248,113,113,0.35)' : undefined });
+          panel(px - w / 2, py - h / 2, w, h, { stroke: cut > 0 ? `rgba(248,113,113,${0.35 * cut})` : undefined });
           text(a.name, px - w / 2 + 24, py + 9, { size: 26, weight: 600 });
-          alpha(cut, () => text('revoked', px + w / 2 - 24, py + 8, { size: 19, color: C.bad, align: 'right', font: MONO }));
         });
+        alpha(cut, () => text('revoked', px + 140 - 24, py + 8, { size: 19, weight: 600, color: C.bad, align: 'right', font: MONO }));
       });
       personCard(cx, cy, 1, cut);
     }, 14);
     enter(t, 44.5, () => {
-      const s = '{"type": "person.deprovisioned", "links_revoked": 4}';
+      const s = '{"type": "person.deprovisioned", "refs": ["github:acme:12345", "slack:T0ACME:U0ALICE", …]}';
       const w = measure(s, 22, 400, MONO) + 60;
       rrect(W / 2 - w / 2, 832, w, 50, 8, C.code, C.border);
       text(s, W / 2, 864, { size: 22, color: C.muted, font: MONO, align: 'center' });

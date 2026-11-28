@@ -28,11 +28,12 @@ rng = np.random.default_rng(11)
 
 # Section starts (seconds); keep in sync with SCENES in video/scene.html.
 LOGO, PROBLEM, FIXES, BUILD, REVEAL, CODE, TRUST, OUTRO, END = 4, 8, 16, 20, 22, 32, 40, 46, 50
-SCENE_CUTS = [8, 16, 32, 40]
+SCENE_CUTS = [PROBLEM, FIXES, CODE, TRUST]
 
 # Voicings (MIDI). Before the reveal: Am9 / Fmaj9, two bars each. After: Fmaj9 G6 Am9 Cmaj9.
 AM9, FMAJ9, G6, CMAJ9 = [57, 60, 64, 67, 71], [53, 57, 60, 64, 67], [55, 59, 62, 64, 69], [55, 59, 62, 64, 67]
-ROOT = {id(AM9): 33, id(FMAJ9): 29, id(G6): 31, id(CMAJ9): 36}
+ROOT = {tuple(AM9): 33, tuple(FMAJ9): 29, tuple(G6): 31, tuple(CMAJ9): 36}
+TRIM = 0.78  # overall level; see main()
 FINAL = [36, 48, 55, 59, 62, 64, 67, 71]
 
 
@@ -180,7 +181,7 @@ def arrange(m: Mix) -> np.ndarray:
         t = step * STEP
         pos = step % 16
         chord = chord_at(t)
-        root = ROOT[id(chord)]
+        root = ROOT[tuple(chord)]
         building = BUILD <= t < REVEAL or 45 <= t < OUTRO
         drums = t >= LOGO and not building
         if drums and pos % 4 == 0:
@@ -264,6 +265,12 @@ def main(path: str) -> None:
     mix = np.stack([highpass(mix[:, c], 25) for c in range(2)], axis=1)  # clean up sub rumble
     mix /= np.max(np.abs(mix)) + 1e-9
     mix = np.tanh(mix * 1.3) / np.tanh(1.3) * 0.89  # gentle glue, peaks near -1 dBFS
+    # Section levels (dB): the intro and the workarounds sit lower so the reveal lifts in level,
+    # not only in timbre. The overall trim lands the bed near -15 LUFS.
+    keys = [(0, -3.5), (PROBLEM - 0.5, -3.5), (PROBLEM, -1.5), (FIXES, -1.5), (FIXES + 0.5, -3.0),
+            (BUILD, -3.0), (REVEAL, 0.0), (END + 2, 0.0)]
+    env_db = np.interp(np.arange(len(mix)) / SR, [k[0] for k in keys], [k[1] for k in keys])
+    mix *= (10 ** (env_db / 20) * TRIM)[:, None]
     fade_out = secs(1.5)
     mix[-fade_out:] *= np.linspace(1, 0, fade_out)[:, None]
     pcm = (mix * 32767).astype("<i2")
