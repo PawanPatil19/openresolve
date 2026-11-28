@@ -14,7 +14,8 @@ Answers come from IdP-sourced people linked on **immutable provider ids**, each 
 **purpose-scoped, quota-limited and audited**, and every miss or denial returns the same
 `404 {"detail":"not_found"}`.
 
-Use it over HTTP, or from Python with `pip install openresolve`:
+Use it over HTTP, or from Python with the `openresolve` package (until it is on PyPI:
+`pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"`):
 `Client(...).resolve("github:12345", to="slack")`.
 
 This spec covers the public `/v1` API only. The SCIM, admin, `/me` and console routes are

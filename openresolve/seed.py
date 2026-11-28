@@ -94,7 +94,8 @@ def main() -> None:
         db.commit()
     finally:
         db.close()
-    print(f"Seeded {summary['people']} people; unmapped accounts: {summary['unmapped_accounts']}")
+    print(f"Seeded {summary['people']} people into {settings.database_url}; "
+          f"unmapped accounts: {summary['unmapped_accounts']}")
     for name, s in summary["sync"].items():
         print(f"  sync {name}: {s}")
 

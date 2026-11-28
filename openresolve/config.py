@@ -118,6 +118,8 @@ def check_production_secrets(s: "Settings") -> None:
     current = {"OPENRESOLVE_HMAC_KEY": s.hmac_key.decode(), "OPENRESOLVE_FERNET_KEY": s.fernet_key,
                "OPENRESOLVE_SCIM_TOKEN": s.scim_token, "OPENRESOLVE_ADMIN_TOKEN": s.admin_token}
     bad = [k for k, v in current.items() if v == DEV_DEFAULTS[k]]
+    if Path(s.clients_file).resolve() == DEMO_CLIENTS_FILE.resolve():
+        bad.append("OPENRESOLVE_CLIENTS_FILE (the bundled demo registry, whose tokens are public)")
     if bad:
         raise RuntimeError("OPENRESOLVE_DEV_MODE=0 but these still use public dev defaults: " + ", ".join(bad))
 
