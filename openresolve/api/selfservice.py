@@ -34,11 +34,12 @@ from sqlalchemy.orm import Session
 
 from openresolve.api.me import go, message, render
 from openresolve.auth import oidc
-from openresolve.auth.session import FLOW_TTL, require_person, secure_cookie, sign, unsign, used_flows
+from openresolve.auth.session import FLOW_TTL, require_person, secure_cookie, sign, unsign
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import Conflict, LinkMethod, Person
 from openresolve.services.linking import LinkError, link_identity
+from openresolve.services.shared_state import consume_flow, issue_flow
 
 router = APIRouter(prefix="/me/link", include_in_schema=False)
 
@@ -98,7 +99,7 @@ def sign_state(person_id: str, provider: str, n: str, *, ttl: int = FLOW_TTL, no
     return sign("link-state", {"pid": person_id, "prov": provider, "n": n}, ttl, now=now)
 
 
-def check_state(state: str, flow_cookie: str | None, *, person_id: str, provider: str) -> dict:
+def check_state(db: Session, state: str, flow_cookie: str | None, *, person_id: str, provider: str) -> dict:
     """Validate state + browser binding + session binding, consume it, and return the flow cookie data."""
     st = unsign("link-state", state)
     if st is None:
@@ -109,7 +110,7 @@ def check_state(state: str, flow_cookie: str | None, *, person_id: str, provider
     if (flow is None or not hmac.compare_digest(str(flow.get("n", "")), str(st.get("n", "")))
             or flow.get("pid") != person_id or flow.get("prov") != provider):
         raise LinkError("state not bound to this browser")
-    if not used_flows.consume("link:" + str(st["n"]), st["exp"]):
+    if not consume_flow(db, "link", str(st["n"])):
         raise LinkError("state already used")
     return flow
 
@@ -192,7 +193,7 @@ def dev_defaults(provider: str) -> dict:
 # --------------------------------------------------------------------------- routes
 @router.get("/{provider}/start")
 def start(request: Request, provider: str, person: Person = Depends(require_person),
-          http: httpx.Client = Depends(oidc.http_client)):
+          db: Session = Depends(get_db), http: httpx.Client = Depends(oidc.http_client)):
     mode = _check_provider(provider)
     n = secrets.token_urlsafe(16)
     verifier, challenge = oidc.pkce_pair()
@@ -215,6 +216,7 @@ def start(request: Request, provider: str, person: Person = Depends(require_pers
         resp = render(request, "me/link_stub.html", {
             "person": person, "provider": provider, "label": LABELS[provider], "state": state,
             "d": dev_defaults(provider)})
+    issue_flow(db, "link", n, FLOW_TTL)  # single-use across replicas
     # Bind the flow to this browser: a state minted here cannot be completed from another browser.
     resp.set_cookie(FLOW_COOKIE, sign("link-flow", {"pid": person.person_id, "prov": provider, "n": n,
                                                     "v": verifier, "nonce": nonce}, FLOW_TTL),
@@ -237,7 +239,8 @@ def callback(request: Request, provider: str, state: str = "", code: str = "", e
         return resp
 
     try:
-        flow = check_state(state, request.cookies.get(FLOW_COOKIE), person_id=person.person_id, provider=provider)
+        flow = check_state(db, state, request.cookies.get(FLOW_COOKIE), person_id=person.person_id,
+                           provider=provider)
     except LinkError as e:
         return fail(f"{e}. Start again from your identities page.")
     try:

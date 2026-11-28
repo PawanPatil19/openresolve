@@ -5,8 +5,9 @@ Mirrors the admin console's cookie signing (``openresolve/ui/routes.py``) with i
 can never be replayed as a person cookie or vice versa.
 
 Cookie: HttpOnly, SameSite=Lax (the OAuth/OIDC redirects back to ``/me/...`` are top-level
-cross-site GETs that must carry it), path ``/me``, 8 h expiry. It holds ``pid`` (person_id),
-``exp`` and a random ``nonce`` from which the per-session CSRF token is derived.
+cross-site GETs that must carry it), path ``/me``, 8 h expiry. It holds only a signed random session
+id. The session itself is a ``web_session`` row (person_id, expiry, ``revoked_at``), so every replica
+sees it and logout revokes it server-side. The per-session CSRF token is derived from the id.
 """
 from __future__ import annotations
 
@@ -14,8 +15,6 @@ import base64
 import hashlib
 import hmac
 import json
-import secrets
-import threading
 import time
 from urllib.parse import quote
 
@@ -26,6 +25,7 @@ from sqlalchemy.orm import Session
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import Person, PersonStatus
+from openresolve.services.shared_state import create_session, load_session, revoke_session
 
 SESSION_COOKIE = "openresolve_person"
 FLASH_COOKIE = "openresolve_person_flash"
@@ -73,49 +73,36 @@ def unsign(purpose: str, token: str | None) -> dict | None:
     return data
 
 
-# --------------------------------------------------------------------------- single use
-class SingleUse:
-    """In-process set of consumed one-time ids (expiring). Like the quota limiter: one replica only."""
-
-    def __init__(self) -> None:
-        self._seen: dict[str, float] = {}
-        self._lock = threading.Lock()
-
-    def consume(self, key: str, exp: float) -> bool:
-        """True the first time ``key`` is seen, False on replay."""
-        now = time.time()
-        with self._lock:
-            for k in [k for k, e in self._seen.items() if e < now]:
-                del self._seen[k]
-            if not key or key in self._seen:
-                return False
-            self._seen[key] = float(exp)
-            return True
-
-
-used_flows = SingleUse()
-
-
 # --------------------------------------------------------------------------- session
 def secure_cookie(request: Request) -> bool:
     return request.url.scheme == "https" or settings.base_url.startswith("https://")
 
 
-def issue_session(resp: Response, request: Request, person_id: str) -> None:
-    token = sign("session", {"pid": person_id, "nonce": secrets.token_urlsafe(16)}, SESSION_TTL)
-    resp.set_cookie(SESSION_COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="lax",
-                    path=COOKIE_PATH, secure=secure_cookie(request))
+def issue_session(resp: Response, request: Request, db: Session, person_id: str) -> None:
+    """Create a server-side session row and put its signed id in the cookie."""
+    sid = create_session(db, "person", person_id, SESSION_TTL)
+    resp.set_cookie(SESSION_COOKIE, sign("session", {"sid": sid}, SESSION_TTL), max_age=SESSION_TTL,
+                    httponly=True, samesite="lax", path=COOKIE_PATH, secure=secure_cookie(request))
 
 
 def clear_session(resp: Response) -> None:
     resp.delete_cookie(SESSION_COOKIE, path=COOKIE_PATH)
 
 
-def current_session(request: Request) -> dict | None:
-    sess = unsign("session", request.cookies.get(SESSION_COOKIE))
-    if sess is None or not isinstance(sess.get("pid"), str) or not isinstance(sess.get("nonce"), str):
+def current_session(request: Request, db: Session) -> dict | None:
+    """``{"pid", "sid", "nonce"}`` for a live session row, or None (bad signature, expired, logged out)."""
+    signed = unsign("session", request.cookies.get(SESSION_COOKIE))
+    sid = signed.get("sid") if signed else None
+    row = load_session(db, "person", sid) if isinstance(sid, str) else None
+    if row is None:
         return None
-    return sess
+    return {"pid": row.subject, "sid": sid, "nonce": sid}
+
+
+def end_session(db: Session, sess: dict | None) -> None:
+    """Revoke the session row (logout), so the cookie stops working on every replica."""
+    if sess is not None:
+        revoke_session(db, sess.get("sid"))
 
 
 def csrf_token(sess: dict) -> str:
@@ -129,7 +116,7 @@ def check_csrf(sess: dict, token: str | None) -> None:
 
 def require_person(request: Request, db: Session = Depends(get_db)) -> Person:
     """The logged-in, active person. Anonymous GETs are sent to /me/login; anything else is 401."""
-    sess = current_session(request)
+    sess = current_session(request, db)
     if sess is None:
         if request.method == "GET":
             nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -138,6 +125,7 @@ def require_person(request: Request, db: Session = Depends(get_db)) -> Person:
     person = db.get(Person, sess["pid"])
     if person is None or person.status != PersonStatus.active:
         # Suspended / deprovisioned since login: the session dies with the account.
+        end_session(db, sess)
         clear = f"{SESSION_COOKIE}=; Max-Age=0; Path={COOKIE_PATH}; HttpOnly; SameSite=lax"
         raise HTTPException(status_code=403, detail="account not active", headers={"Set-Cookie": clear})
     request.state.person_session = sess

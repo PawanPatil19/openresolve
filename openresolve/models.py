@@ -199,3 +199,40 @@ class AuthFailure(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (Index("ix_auth_failure_scope_ip_at", "scope", "ip", "occurred_at"),)
+
+
+class FlowState(Base):
+    """A single-use value (OIDC login state, link nonce) issued by one replica and consumed on any.
+
+    Only a hash of the value is stored. ``used`` flips once, in one conditional UPDATE, so a replay fails
+    on every replica.
+    """
+    __tablename__ = "flow_state"
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(kind:value)
+    kind: Mapped[str] = mapped_column(String(32))
+    used: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class WebSession(Base):
+    """Server-side browser session (person ``/me`` or admin console). The cookie holds the signed id;
+    only its hash is stored. Logout sets ``revoked_at``."""
+    __tablename__ = "web_session"
+    id_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(session id)
+    kind: Mapped[str] = mapped_column(String(16))  # person | admin
+    subject: Mapped[str] = mapped_column(String(255))  # person_id, or the admin actor
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_web_session_kind_subject", "kind", "subject"),)
+
+
+class QuotaWindow(Base):
+    """Units used by one client in one fixed one-minute window. Updated with a conditional increment."""
+    __tablename__ = "quota_window"
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)  # epoch seconds, multiple of 60
+    n: Mapped[int] = mapped_column(Integer, default=0)

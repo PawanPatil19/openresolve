@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openresolve.auth import oidc
-from openresolve.auth.session import used_flows
 from openresolve.config import settings
 from openresolve.models import AuthFailure, LinkEvent
 from openresolve.services import lifecycle
@@ -23,7 +22,7 @@ TOKEN = "dev-admin-token"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     oidc.clear_caches()
-    used_flows._seen.clear()
+
     for name, value in {"oidc_issuer": "https://idp.test", "oidc_client_id": "dir-client",
                         "oidc_client_secret": "dir-secret", "admin_group": "openresolve-admins",
                         "admin_groups_claim": "groups", "admins": [], "admin_token_login": False,

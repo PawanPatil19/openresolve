@@ -220,7 +220,7 @@ active person, and a provider without a client id shows a labelled stub page to 
 dev mode off, or once `OPENRESOLVE_OIDC_ISSUER` is set, missing settings return `503` instead.
 
 The link `state` is signed, expires after 10 minutes, is bound to the session person and to an HttpOnly cookie
-(which also holds the PKCE verifier and nonce), and is single-use.
+(which also holds the PKCE verifier and nonce), and is single-use on every replica (`flow_state` table). Sessions are server-side rows; logout revokes them.
 
 ## Admin SSO
 
@@ -273,7 +273,6 @@ decides, so the limit holds across replicas and under parallel bursts. Behind a 
 | Dev login page and stub link pages when SSO / OAuth clients are unset (`OPENRESOLVE_DEV_MODE=1` only) | Real OIDC SSO + GitHub / Google / Microsoft OAuth, see [Person SSO and self-service linking](#person-sso-and-self-service-linking) |
 | Fernet with a dev key | KMS envelope encryption |
 | Outbox table, served as a poll feed (`GET /v1/events`) | Push to webhooks or Pub/Sub |
-| In-process quotas | Redis/Postgres for multiple replicas |
 | YAML policy | OPA/Cedar |
 
 ## Status and known gaps
@@ -291,11 +290,21 @@ listed in [CHANGELOG.md](CHANGELOG.md). Known gaps:
   (`python -m openresolve.tokens` makes one), and you can list two hashes to rotate.
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
   its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
-- Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
+- Shared state lives in the database, so you can run more than one replica against one Postgres. Single-use
+  login and link states (`flow_state`), sessions (`web_session`), quota counters (`quota_window`) and failed admin
+  logins (`auth_failure`) are all tables. Logout revokes the session row. Rotating the admin token ends token
+  sessions. Expired rows are pruned on write, at most every 5 minutes per process. What is still per process: the
+  OIDC discovery and JWKS caches (refetched after an hour or on an unknown key), and the client registry file.
+- Quotas use a fixed one-minute window. A client can use up to twice its limit across a minute boundary. Each
+  quota check is one extra database transaction.
+- New tables are created by `init_db` on startup (`create_all`). There are no migrations yet, so a schema change to
+  an existing table needs a manual step.
+- Sync runs are not coordinated across replicas. Start one sync at a time.
 - Admins sign in with SSO (see [Admin SSO](#admin-sso)). Group membership in the IdP is checked only at sign-in:
   OpenResolve cannot ask the IdP later. Someone removed from the group in the IdP keeps access until their
-  8-hour session ends. Changing the allowlist or admin settings here ends sessions at once. There is no dual
-  approval for manual links.
+  8-hour session ends. Changing the allowlist or admin settings here ends sessions at once. To cut one admin off
+  without a restart, call `POST /admin/api/sessions/revoke` with `{"actor": "admin:kim@acme.example"}` (or `{}`
+  for every admin session). There is no dual approval for manual links.
 - The failed-token limit does not stop guessing by itself, because a valid token always works. It slows and
   flags noisy attempts. Use a long random admin token (for example `python -c "import secrets;
   print(secrets.token_urlsafe(32))"`).

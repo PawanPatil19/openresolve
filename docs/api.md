@@ -329,7 +329,8 @@ Each client has a quota of `quota.per_minute` units (default 60) over a rolling 
 | `GET /v1/events` | 1 per call |
 
 When a call would exceed the quota it is refused whole with `429` and `Retry-After` (seconds). Throttled
-calls are logged. Quotas are held in process memory, so they are per replica in this release.
+calls are logged. Quotas are counted in the database (`quota_window`), so all replicas share them. The
+window is a fixed calendar minute, so a client can use up to twice its limit across a minute boundary.
 
 ## Audit
 
