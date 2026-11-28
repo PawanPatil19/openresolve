@@ -64,3 +64,19 @@ def test_token_sha256_parsing():
 def test_new_token_shape():
     t = new_token()
     assert t.startswith("ors_") and len(t) > 40 and t != new_token()
+
+
+def test_shared_token_between_clients_is_refused():
+    h = frozenset([hash_token("same")])
+    with pytest.raises(ValueError, match="share a token"):
+        ClientRegistry([_client(id="a", token_hashes=h), _client(id="b", token_hashes=h)])
+    with pytest.raises(ValueError, match="share a token"):
+        ClientRegistry([_client(id="a", dev_token="x"), _client(id="b", dev_token="x")])
+
+
+def test_bad_dev_token_and_empty_hash_list_are_refused():
+    base = {"id": "c", "purposes": ["p"], "allow": [{"from": "github", "to": "slack"}]}
+    with pytest.raises(ValueError, match="dev_token"):
+        _parse_client({**base, "dev_token": 12345})
+    with pytest.raises(ValueError, match="token_sha256"):
+        _parse_client({**base, "token_sha256": []})

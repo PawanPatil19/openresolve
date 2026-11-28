@@ -21,6 +21,7 @@ OUT = ROOT / "docs" / "openapi.json"
 def render() -> str:
     """The public spec as committed: 2-space indent, trailing newline."""
     os.environ.setdefault("OPENRESOLVE_DATABASE_URL", "sqlite://")  # never touch a real DB
+    os.environ["OPENRESOLVE_DEV_MODE"] = "1"  # build the app from the demo config; the spec does not depend on it
     sys.path.insert(0, str(ROOT))
     from openresolve.main import create_app
 

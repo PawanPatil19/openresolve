@@ -80,10 +80,22 @@ class StaticTokenAuthenticator:
 
 
 
+def _reject_shared_credentials(clients: list[Client]) -> None:
+    """A token (or its hash) registered under two clients would log in as whichever was checked last."""
+    owner: dict[str, str] = {}
+    for c in clients:
+        creds = [f"sha256:{h}" for h in c.token_hashes] + ([f"dev:{c.dev_token}"] if c.dev_token else [])
+        for cred in creds:
+            other = owner.setdefault(cred, c.id)
+            if other != c.id:
+                raise ValueError(f"clients {other!r} and {c.id!r} share a token; each client needs its own")
+
+
 class ClientRegistry:
     """Registered clients plus the authenticator and the in-process policy."""
 
     def __init__(self, clients: list[Client], authenticator: Authenticator | None = None):
+        _reject_shared_credentials(clients)
         self.clients: dict[str, Client] = {c.id: c for c in clients}
         self.authenticator: Authenticator = authenticator or StaticTokenAuthenticator(self.clients)
 
@@ -122,10 +134,18 @@ def _parse_client(raw: dict) -> Client:
         allow=frozenset((str(p["from"]), str(p["to"])) for p in raw.get("allow") or []),
         min_assurance=min_a,
         per_minute=int((raw.get("quota") or {}).get("per_minute", 60)),
-        dev_token=raw.get("dev_token"),
+        dev_token=_parse_dev_token(raw.get("dev_token"), raw.get("id")),
         events=_parse_bool(raw.get("events", False), raw.get("id"), "events"),
         token_hashes=_parse_hashes(raw.get("token_sha256"), raw.get("id")),
     )
+
+
+def _parse_dev_token(value: object, client_id: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"client {client_id!r}: dev_token must be a non-empty string")
+    return value
 
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -135,7 +155,7 @@ def _parse_hashes(value: object, client_id: object) -> frozenset[str]:
     if value is None:
         return frozenset()
     items = [value] if isinstance(value, str) else value
-    if not isinstance(items, list) or not all(isinstance(h, str) and _SHA256_HEX.match(h) for h in items):
+    if not isinstance(items, list) or not items or not all(isinstance(h, str) and _SHA256_HEX.match(h) for h in items):
         raise ValueError(f"client {client_id!r}: token_sha256 must be a lowercase SHA-256 hex digest or a list of them "
                          "(generate one with: python -m openresolve.tokens)")
     return frozenset(items)
