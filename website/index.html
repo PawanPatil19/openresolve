@@ -16,6 +16,7 @@
     <div class="wrap">
       <a class="brand" href="/"><img src="/assets/favicon.svg" alt="">OpenResolve</a>
       <ul>
+        <li class="hide-sm"><a href="#intro">Video</a></li>
         <li class="hide-sm"><a href="#how">How it works</a></li>
         <li class="hide-sm"><a href="#features">Features</a></li>
         <li><a href="/docs">Docs</a></li>
@@ -46,6 +47,20 @@ person = client.resolve("github:12345", to="slack")  <span class="c"># None if n
 if person:
     person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
     person.assurance  <span class="c"># Assurance.A3</span></pre>
+      </div>
+    </section>
+
+    <section id="intro" class="intro">
+      <div class="wrap">
+        <h2 class="center">See it in a minute</h2>
+        <div class="video">
+          <video controls playsinline preload="none" poster="/assets/intro-poster.jpg" width="1920" height="1080"
+                 aria-label="OpenResolve intro video, about one minute, with music and on-screen captions">
+            <source src="/assets/intro.mp4" type="video/mp4">
+            <a href="/assets/intro.mp4">Download the OpenResolve intro video (MP4)</a>
+          </video>
+        </div>
+        <p class="video-note">No narration: the story is told in on-screen captions. Original music, synthesized for this video.</p>
       </div>
     </section>
 

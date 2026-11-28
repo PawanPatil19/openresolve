@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenResolve intro (source)</title>
+<!--
+  Source of the OpenResolve intro video. Everything is drawn on one canvas by render(t), a pure
+  function of time in seconds, so video/render.mjs can step through it frame by frame.
+  Open this file in a browser to preview it in real time.
+-->
+<style>
+  html, body { margin: 0; background: #0b0f1a; }
+  canvas { display: block; width: 100vw; height: auto; max-width: 1920px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+const W = 1920, H = 1080, DURATION = 66;
+const ctx = document.getElementById('c').getContext('2d');
+
+const C = {
+  bg: '#0b0f1a', soft: '#111827', card: '#121a2b', border: '#243049', fg: '#e5e7eb', muted: '#9ca3af',
+  dim: '#64748b', accent: '#818cf8', accent2: '#4f46e5', red: '#f87171', green: '#34d399', amber: '#fbbf24',
+  code: '#030712', github: '#e5e7eb', slack: '#e879f9', google: '#60a5fa', microsoft: '#34d399',
+};
+const SANS = 'Inter, "DejaVu Sans", sans-serif';
+const MONO = '"JetBrains Mono", "DejaVu Sans Mono", monospace';
+
+// ---- timing helpers -------------------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const backOut = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const lerp = (a, b, x) => a + (b - a) * x;
+// Visible between a and b with fade f at each end.
+const env = (t, a, b, f = 0.45) => Math.min(easeOut(prog(t, a, a + f)), 1 - easeInOut(prog(t, b - f, b)));
+
+// ---- drawing helpers ------------------------------------------------------------------------
+function alpha(a, fn) {
+  if (a <= 0.001) return;
+  ctx.save(); ctx.globalAlpha *= a; fn(); ctx.restore();
+}
+function text(s, x, y, o = {}) {
+  ctx.save();
+  ctx.font = `${o.weight || 500} ${o.size || 32}px ${o.font || SANS}`;
+  ctx.fillStyle = o.color || C.fg;
+  ctx.textAlign = o.align || 'left';
+  ctx.textBaseline = o.base || 'alphabetic';
+  if (o.spacing) ctx.letterSpacing = o.spacing + 'px';
+  ctx.fillText(s, x, y);
+  const w = ctx.measureText(s).width;
+  ctx.restore();
+  return w;
+}
+function measure(s, size, weight = 500, font = SANS) {
+  ctx.save(); ctx.font = `${weight} ${size}px ${font}`; const w = ctx.measureText(s).width; ctx.restore(); return w;
+}
+function rrect(x, y, w, h, r, fill, stroke, lw = 2) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function card(x, y, w, h, o = {}) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 18;
+  rrect(x, y, w, h, o.r || 22, o.fill || C.card);
+  ctx.restore();
+  rrect(x, y, w, h, o.r || 22, null, o.stroke || C.border, o.lw || 2);
+}
+function dot(x, y, r, color) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
+function pill(s, cx, cy, o = {}) {
+  const size = o.size || 28, padX = o.padX || 26, h = o.h || size * 2;
+  const w = measure(s, size, o.weight || 600, o.font || SANS) + padX * 2;
+  rrect(cx - w / 2, cy - h / 2, w, h, h / 2, o.fill || 'rgba(129,140,248,0.12)', o.stroke || 'rgba(129,140,248,0.45)', 2);
+  text(s, cx, cy + 1, { size, weight: o.weight || 600, color: o.color || C.accent, align: 'center', base: 'middle', font: o.font });
+  return w;
+}
+function eyebrow(s, t, a, b) {
+  alpha(env(t, a, b), () => text(s, W / 2, 150, { size: 26, weight: 700, color: C.accent, align: 'center', spacing: 6 }));
+}
+function caption(s, t, a, b) {
+  const e = env(t, a, b, 0.4);
+  alpha(e, () => {
+    ctx.save(); ctx.translate(0, (1 - e) * 16);
+    const size = 38, w = measure(s, size, 600) + 72, h = 84, y = 960;
+    rrect(W / 2 - w / 2, y - h / 2, w, h, 20, 'rgba(3,7,18,0.82)', 'rgba(129,140,248,0.28)', 2);
+    text(s, W / 2, y + 2, { size, weight: 600, color: C.fg, align: 'center', base: 'middle' });
+    ctx.restore();
+  });
+}
+function arrow(x1, y1, x2, y2, color, lw = 5, dash) {
+  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round';
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+  const ang = Math.atan2(y2 - y1, x2 - x1), s = 22;
+  ctx.beginPath(); ctx.moveTo(x2 + Math.cos(ang) * 6, y2 + Math.sin(ang) * 6);
+  ctx.lineTo(x2 - Math.cos(ang - 0.45) * s, y2 - Math.sin(ang - 0.45) * s);
+  ctx.lineTo(x2 - Math.cos(ang + 0.45) * s, y2 - Math.sin(ang + 0.45) * s);
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+// The OpenResolve mark: an indigo tile with two overlapping rings. gap 0 = final logo.
+function logo(cx, cy, size, gap = 0, tileA = 1) {
+  const k = size / 32;
+  alpha(tileA, () => {
+    ctx.save(); ctx.shadowColor = 'rgba(79,70,229,0.55)'; ctx.shadowBlur = 60 * k / 8;
+    rrect(cx - size / 2, cy - size / 2, size, size, 7 * k, C.accent2); ctx.restore();
+  });
+  ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * k;
+  for (const dx of [-5 * k - gap, 5 * k + gap]) { ctx.beginPath(); ctx.arc(cx + dx, cy, 4.5 * k, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+}
+function typed(s, t, a, cps) { return s.slice(0, Math.floor(Math.max(0, t - a) * cps)); }
+
+// ---- background -----------------------------------------------------------------------------
+function background(t) {
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const glows = [
+    [lerp(300, 700, (Math.sin(t * 0.13) + 1) / 2), lerp(200, 420, (Math.cos(t * 0.11) + 1) / 2), 'rgba(79,70,229,0.22)'],
+    [lerp(1300, 1650, (Math.cos(t * 0.09) + 1) / 2), lerp(650, 900, (Math.sin(t * 0.12) + 1) / 2), 'rgba(129,140,248,0.13)'],
+  ];
+  for (const [x, y, col] of glows) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 760);
+    g.addColorStop(0, col); g.addColorStop(1, 'rgba(11,15,26,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  ctx.fillStyle = 'rgba(148,163,184,0.07)';
+  const off = (t * 6) % 48;
+  for (let y = -48 + off; y < H; y += 48) for (let x = 24; x < W; x += 48) ctx.fillRect(x, y, 2, 2);
+}
+
+// ---- scene 1: title (0-6) -------------------------------------------------------------------
+function sceneTitle(t) {
+  const e = env(t, 0, 6.1, 0.6);
+  alpha(e, () => {
+    const lift = easeInOut(prog(t, 1.7, 2.5)) * 90;
+    const tile = backOut(prog(t, 0.2, 0.95));
+    const gap = (1 - easeInOut(prog(t, 0.7, 1.7))) * 9;
+    ctx.save(); ctx.translate(W / 2, 470 - lift); ctx.scale(lerp(0.5, 1, tile), lerp(0.5, 1, tile));
+    logo(0, 0, 240, gap, clamp(tile * 1.4));
+    ctx.restore();
+    const word = 'OpenResolve';
+    const n = Math.floor(prog(t, 2.0, 2.9) * word.length + 0.001);
+    if (n > 0) text(word.slice(0, n), W / 2, 690 - lift * 0.4, { size: 128, weight: 800, align: 'center', spacing: -3 });
+    alpha(easeOut(prog(t, 3.0, 3.8)), () =>
+      text('Who is this person in that tool?', W / 2, 790 - lift * 0.4, { size: 50, weight: 500, color: C.muted, align: 'center' }));
+  });
+}
+
+// ---- scene 2: the problem (6-16) ------------------------------------------------------------
+function sceneProblem(t) {
+  const S = 6, E = 16;
+  eyebrow('THE PROBLEM', t, S + 0.2, E);
+  const e = env(t, S, E, 0.5);
+  alpha(e, () => {
+    // CI card
+    const ci = easeOut(prog(t, S + 0.4, S + 1.2));
+    alpha(ci, () => {
+      ctx.save(); ctx.translate(-80 * (1 - ci), 0);
+      card(200, 300, 660, 270);
+      dot(250, 352, 11, C.red);
+      text('CI  ·  build #4821', 278, 362, { size: 30, weight: 700 });
+      text('main', 800, 362, { size: 24, weight: 600, color: C.dim, align: 'right', font: MONO });
+      text('✗ tests failed', 240, 440, { size: 40, weight: 700, color: C.red });
+      text('commit a1b2c3f by github:12345', 240, 512, { size: 27, weight: 500, color: C.muted, font: MONO });
+      ctx.restore();
+    });
+    // Slack card
+    const sl = easeOut(prog(t, S + 1.9, S + 2.7));
+    alpha(sl, () => {
+      ctx.save(); ctx.translate(80 * (1 - sl), 0);
+      card(1060, 300, 660, 270);
+      dot(1110, 352, 11, C.slack);
+      text('Slack  ·  direct message', 1138, 362, { size: 30, weight: 700 });
+      text('Notify the author', 1100, 440, { size: 40, weight: 700 });
+      const q = 0.55 + 0.45 * Math.sin(t * 6);
+      alpha(t > S + 5 ? 1 : q, () => text('to: ???', 1100, 512, { size: 30, weight: 600, color: C.amber, font: MONO }));
+      ctx.restore();
+    });
+    // arrow between them
+    const ar = easeInOut(prog(t, S + 1.4, S + 2.1));
+    const bad = prog(t, S + 5.2, S + 5.6);
+    if (ar > 0) arrow(880, 435, lerp(880, 1040, ar), 435, bad > 0 ? C.red : C.accent, 6, bad > 0 ? [14, 12] : null);
+    // emails
+    const em = easeOut(prog(t, S + 3.8, S + 4.6));
+    alpha(em, () => {
+      text('GitHub email', 530, 650, { size: 24, weight: 600, color: C.dim, align: 'center', spacing: 2 });
+      pill('alice.codes@gmail.com', 530, 712, { size: 32, font: MONO, color: C.fg, fill: 'rgba(229,231,235,0.06)', stroke: C.border });
+      text('Slack email', 1390, 650, { size: 24, weight: 600, color: C.dim, align: 'center', spacing: 2 });
+      pill('alice@acme.com', 1390, 712, { size: 32, font: MONO, color: C.fg, fill: 'rgba(232,121,249,0.08)', stroke: 'rgba(232,121,249,0.4)' });
+    });
+    const ne = backOut(prog(t, S + 5.1, S + 5.6));
+    alpha(clamp(ne), () => {
+      ctx.save(); ctx.translate(960, 712); ctx.scale(ne, ne);
+      dot(0, 0, 62, 'rgba(248,113,113,0.14)');
+      text('≠', 0, 4, { size: 96, weight: 800, color: C.red, align: 'center', base: 'middle' });
+      ctx.restore();
+    });
+  });
+  caption('A CI job fails. The bot has to DM the author on Slack.', t, S + 0.6, S + 5.0);
+  caption("But their GitHub email doesn't match their Slack email.", t, S + 5.2, E - 0.2);
+}
+
+// ---- scene 3: the usual fixes (16-25) -------------------------------------------------------
+function sceneFixes(t) {
+  const S = 16, E = 25;
+  eyebrow('THE USUAL FIXES', t, S + 0.2, E);
+  const items = [
+    ['users.yaml', 'A mapping file', 'last edited 14 months ago'],
+    ['alice@ == alice@ ?', 'Match on email', 'misroutes alerts'],
+    ['GET /all-staff', 'Dump the directory', 'every bot sees everyone'],
+  ];
+  const e = env(t, S, E, 0.5);
+  alpha(e, () => {
+    items.forEach(([code, title, why], i) => {
+      const a = S + 0.5 + i * 0.55;
+      const k = backOut(prog(t, a, a + 0.6));
+      const cx = 400 + i * 560, y = 330, w = 480, h = 340;
+      const strike = easeInOut(prog(t, S + 3.6 + i * 0.6, S + 4.1 + i * 0.6));
+      alpha(clamp(k * 1.5), () => {
+        ctx.save(); ctx.translate(cx, y + h / 2); ctx.scale(lerp(0.85, 1, clamp(k)), lerp(0.85, 1, clamp(k))); ctx.translate(-cx, -(y + h / 2));
+        alpha(1 - strike * 0.45, () => {
+          card(cx - w / 2, y, w, h);
+          rrect(cx - w / 2 + 36, y + 40, w - 72, 74, 14, C.code, C.border);
+          text(code, cx, y + 88, { size: 30, weight: 600, color: C.accent, align: 'center', font: MONO });
+          text(title, cx, y + 190, { size: 40, weight: 700, align: 'center' });
+          text(why, cx, y + 248, { size: 29, weight: 500, color: C.muted, align: 'center' });
+        });
+        if (strike > 0) {
+          ctx.save(); ctx.strokeStyle = C.red; ctx.lineWidth = 9; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(cx - w / 2 + 30, y + h - 30);
+          ctx.lineTo(lerp(cx - w / 2 + 30, cx + w / 2 - 30, strike), lerp(y + h - 30, y + 30, strike)); ctx.stroke(); ctx.restore();
+        }
+        ctx.restore();
+      });
+    });
+  });
+  caption('Teams improvise: mapping files, email matching, directory dumps.', t, S + 0.6, S + 4.6);
+  caption('They go stale, misroute alerts and keep messaging people who left.', t, S + 4.8, E - 0.2);
+}
+
+// ---- scene 4: meet OpenResolve (25-39) ------------------------------------------------------
+const ACCOUNTS = [
+  { name: 'GitHub', id: 'databaseId 12345', color: C.github, x: 470, y: 380, lvl: 'A3' },
+  { name: 'Slack', id: 'U0ALICE', color: C.slack, x: 1450, y: 380, lvl: 'A3' },
+  { name: 'Google', id: 'sub 108422…', color: C.google, x: 470, y: 770, lvl: 'A2' },
+  { name: 'Microsoft', id: 'oid 7f3c9a…', color: C.microsoft, x: 1450, y: 770, lvl: 'A1' },
+];
+function personNode(cx, cy, r, k, grey = 0) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
+  ctx.save(); ctx.shadowColor = grey ? 'rgba(0,0,0,0)' : 'rgba(79,70,229,0.7)'; ctx.shadowBlur = 70;
+  dot(0, 0, r, grey ? '#334155' : C.accent2); ctx.restore();
+  ctx.beginPath(); ctx.arc(0, 0, r + 14, 0, Math.PI * 2); ctx.strokeStyle = grey ? 'rgba(100,116,139,0.4)' : 'rgba(129,140,248,0.45)';
+  ctx.lineWidth = 3; ctx.stroke();
+  text('AC', 0, 3, { size: r * 0.62, weight: 800, color: '#fff', align: 'center', base: 'middle' });
+  ctx.restore();
+}
+function accountCard(a, k) {
+  const w = 380, h = 124;
+  ctx.save(); ctx.translate(a.x, a.y); ctx.scale(lerp(0.7, 1, k), lerp(0.7, 1, k));
+  card(-w / 2, -h / 2, w, h, { r: 20 });
+  dot(-w / 2 + 40, -16, 11, a.color);
+  text(a.name, -w / 2 + 64, -6, { size: 34, weight: 700 });
+  text(a.id, -w / 2 + 30, 40, { size: 25, weight: 500, color: C.muted, font: MONO });
+  ctx.restore();
+}
+function sceneGraph(t) {
+  const S = 25, E = 39;
+  const e = env(t, S, E, 0.5);
+  const cx = 960, cy = 575;
+  alpha(e, () => {
+    alpha(env(t, S + 0.1, E), () => {
+      const k = easeOut(prog(t, S + 0.1, S + 0.7));
+      ctx.save(); ctx.translate(0, (1 - k) * 20);
+      const tw = measure('Meet OpenResolve', 56, 800);
+      logo(W / 2 - tw / 2 - 44, 150, 62);
+      text('Meet OpenResolve', W / 2 + 26, 170, { size: 56, weight: 800, align: 'center' });
+      ctx.restore();
+    });
+    // links
+    ACCOUNTS.forEach((a, i) => {
+      const l = easeInOut(prog(t, S + 4.4 + i * 0.25, S + 5.2 + i * 0.25));
+      if (l <= 0) return;
+      const ang = Math.atan2(a.y - cy, a.x - cx);
+      const x0 = cx + Math.cos(ang) * 120, y0 = cy + Math.sin(ang) * 120;
+      const x1 = lerp(x0, a.x - Math.sign(a.x - cx) * 200, l), y1 = lerp(y0, a.y, l);
+      ctx.save(); ctx.strokeStyle = 'rgba(129,140,248,0.6)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.restore();
+      if (t > S + 5.6) { // pulses travelling along the link
+        const ph = ((t - S - 5.6) * 0.6 + i * 0.27) % 1;
+        alpha(Math.sin(ph * Math.PI), () => dot(lerp(x0, x1, ph), lerp(y0, y1, ph), 7, C.accent));
+      }
+      const b = backOut(prog(t, S + 6.0 + i * 0.3, S + 6.5 + i * 0.3));
+      if (b > 0) {
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        ctx.save(); ctx.translate(mx, my); ctx.scale(b, b);
+        const col = a.lvl === 'A3' ? C.green : a.lvl === 'A2' ? C.accent : C.amber;
+        rrect(-40, -24, 80, 48, 24, C.code, col, 3);
+        text(a.lvl, 0, 2, { size: 26, weight: 800, color: col, align: 'center', base: 'middle' });
+        ctx.restore();
+      }
+    });
+    // person
+    const pk = backOut(prog(t, S + 1.0, S + 1.8));
+    if (pk > 0) personNode(cx, cy, 92, pk);
+    alpha(easeOut(prog(t, S + 1.6, S + 2.2)), () => {
+      text('Alice Chen', cx, cy + 160, { size: 36, weight: 700, align: 'center' });
+      text('from your IdP via SCIM', cx, cy + 202, { size: 25, weight: 500, color: C.muted, align: 'center' });
+    });
+    ACCOUNTS.forEach((a, i) => {
+      const k = backOut(prog(t, S + 2.3 + i * 0.5, S + 2.9 + i * 0.5));
+      if (k > 0) alpha(clamp(k * 1.5), () => accountCard(a, clamp(k, 0, 1.1)));
+    });
+    alpha(env(t, S + 7.8, E), () => {
+      const y = 238;
+      const parts = [['A3', C.green, 'provider-asserted'], ['A2', C.accent, 'self-claimed via OAuth'], ['A1', C.amber, 'admin-approved']];
+      let total = 0; const gap = 44;
+      parts.forEach(([l, , d]) => { total += measure(l, 24, 800) + 10 + measure(d, 24, 500) + gap; });
+      let x = W / 2 - (total - gap) / 2;
+      parts.forEach(([l, col, d]) => {
+        x += text(l, x, y, { size: 24, weight: 800, color: col }) + 10;
+        x += text(d, x, y, { size: 24, weight: 500, color: C.muted }) + gap;
+      });
+    });
+  });
+  caption('Your IdP is the source of truth for who exists.', t, S + 1.2, S + 5.8);
+  caption('Accounts link on immutable IDs, each with an assurance level.', t, S + 6.0, E - 0.2);
+}
+
+// ---- scene 5: one call (39-50) --------------------------------------------------------------
+const CODE = [
+  [['from', '#c084fc'], [' openresolve ', C.fg], ['import', '#c084fc'], [' Client', C.fg]],
+  [],
+  [['client', C.fg], [' = ', C.muted], ['Client', '#7dd3fc'], ['(URL, token=TOKEN,', C.fg]],
+  [['                purpose=', C.fg], ['"ci-failure-notification"', '#86efac'], [')', C.fg]],
+  [],
+  [['person', C.fg], [' = ', C.muted], ['client', C.fg], ['.', C.muted], ['resolve', '#7dd3fc'], ['(', C.fg],
+    ['"github:12345"', '#86efac'], [', to=', C.fg], ['"slack"', '#86efac'], [')', C.fg]],
+];
+function sceneCode(t) {
+  const S = 39, E = 50;
+  const e = env(t, S, E, 0.5);
+  alpha(e, () => {
+    const k = easeOut(prog(t, S + 0.1, S + 0.8));
+    ctx.save(); ctx.translate(0, (1 - k) * 40);
+    const x = 130, y = 230, w = 1010, h = 560;
+    card(x, y, w, h, { fill: C.code, r: 20 });
+    [C.red, C.amber, C.green].forEach((c, i) => dot(x + 36 + i * 30, y + 36, 9, c));
+    text('notify.py', x + w / 2, y + 46, { size: 24, weight: 600, color: C.dim, align: 'center', font: MONO });
+    ctx.fillStyle = C.border; ctx.fillRect(x, y + 72, w, 2);
+    // typing
+    let budget = Math.floor(Math.max(0, t - S - 0.9) * 40);
+    let cursor = null;
+    CODE.forEach((line, li) => {
+      let lx = x + 44; const ly = y + 140 + li * 52;
+      const reached = budget > 0;
+      for (const [s, col] of line) {
+        if (budget <= 0) break;
+        const part = s.slice(0, budget); budget -= s.length;
+        lx += text(part, lx, ly, { size: 29, weight: 500, color: col, font: MONO });
+      }
+      if (reached || cursor === null) cursor = [lx, ly];
+      budget -= 1; // newline
+    });
+    if (cursor && t < S + 5.3 && Math.floor(t * 2.5) % 2 === 0) { ctx.fillStyle = C.accent; ctx.fillRect(cursor[0] + 2, cursor[1] - 28, 14, 34); }
+    // result
+    const r = easeOut(prog(t, S + 5.3, S + 5.9));
+    alpha(r, () => {
+      ctx.fillStyle = C.border; ctx.fillRect(x, y + 440, w, 2);
+      text('→', x + 44, y + 505, { size: 30, weight: 700, color: C.green, font: MONO });
+      text("slack:T0ACME:U0ALICE", x + 94, y + 505, { size: 30, weight: 600, color: C.fg, font: MONO });
+      pill('A3', x + 590, y + 495, { size: 24, color: C.green, fill: 'rgba(52,211,153,0.1)', stroke: 'rgba(52,211,153,0.5)', h: 44, padX: 18 });
+      text('handle alice', x + 660, y + 505, { size: 26, weight: 500, color: C.dim, font: MONO });
+    });
+    ctx.restore();
+    // slack DM
+    const d = easeOut(prog(t, S + 6.0, S + 6.8));
+    alpha(d, () => {
+      ctx.save(); ctx.translate(90 * (1 - d), 0);
+      const sx = 1200, sy = 300, sw = 600, sh = 360;
+      card(sx, sy, sw, sh);
+      dot(sx + 44, sy + 50, 10, C.slack);
+      text('Slack  ·  DM to @alice', sx + 68, sy + 60, { size: 27, weight: 700 });
+      rrect(sx + 36, sy + 100, 64, 64, 14, C.accent2);
+      text('CI', sx + 68, sy + 134, { size: 26, weight: 800, color: '#fff', align: 'center', base: 'middle' });
+      text('CI Bot', sx + 120, sy + 124, { size: 27, weight: 700 });
+      text('APP', sx + 220, sy + 124, { size: 18, weight: 700, color: C.dim });
+      text('Build #4821 failed on main', sx + 120, sy + 166, { size: 26, weight: 500, color: C.fg });
+      text('after your commit a1b2c3f.', sx + 120, sy + 202, { size: 26, weight: 500, color: C.fg });
+      rrect(sx + 120, sy + 232, 170, 54, 12, null, C.border);
+      text('View logs', sx + 205, sy + 260, { size: 23, weight: 600, color: C.fg, align: 'center', base: 'middle' });
+      alpha(easeOut(prog(t, S + 7.2, S + 7.7)), () => text('✓ delivered', sx + sw - 36, sy + 326, { size: 24, weight: 700, color: C.green, align: 'right' }));
+      ctx.restore();
+    });
+  });
+  caption('One call from any code, through the REST API or the Python SDK.', t, S + 0.8, S + 5.8);
+  caption('The right person gets the message.', t, S + 6.0, E - 0.2);
+}
+
+// ---- scene 6: trust + offboarding (50-58) ---------------------------------------------------
+function sceneTrust(t) {
+  const S = 50, E = 58;
+  eyebrow('BUILT TO BE TRUSTED', t, S + 0.2, E);
+  const e = env(t, S, E, 0.5);
+  const chips = ['Purpose-scoped', 'Quota-limited', 'Every lookup audited', 'No enumeration'];
+  alpha(e, () => {
+    const widths = chips.map((c) => measure(c, 30, 600) + 52);
+    const total = widths.reduce((a, b) => a + b, 0) + 28 * (chips.length - 1);
+    let x = W / 2 - total / 2;
+    chips.forEach((c, i) => {
+      const k = backOut(prog(t, S + 0.4 + i * 0.3, S + 0.9 + i * 0.3));
+      const cxp = x + widths[i] / 2; x += widths[i] + 28;
+      if (k <= 0) return;
+      ctx.save(); ctx.translate(cxp, 260); ctx.scale(k, k); pill(c, 0, 0, { size: 30, color: C.fg }); ctx.restore();
+    });
+    // offboarding mini-graph
+    const cx = 960, cy = 590, R = 240;
+    const g = easeOut(prog(t, S + 1.8, S + 2.5));
+    const cut = easeInOut(prog(t, S + 4.0, S + 5.0));
+    alpha(g, () => {
+      const pts = [[-1, -0.5], [1, -0.5], [-1, 0.5], [1, 0.5]];
+      ACCOUNTS.forEach((a, i) => {
+        const px = cx + pts[i][0] * R * 1.5, py = cy + pts[i][1] * R;
+        const ang = Math.atan2(py - cy, px - cx);
+        const x0 = cx + Math.cos(ang) * 90, y0 = cy + Math.sin(ang) * 90;
+        const len = 1 - cut;
+        ctx.save(); ctx.strokeStyle = cut > 0 ? C.red : 'rgba(129,140,248,0.6)'; ctx.lineWidth = 4;
+        if (cut > 0) ctx.setLineDash([12, 10]);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(lerp(x0, px, len), lerp(y0, py, len)); ctx.stroke(); ctx.restore();
+        alpha(1 - cut * 0.65, () => {
+          ctx.save(); ctx.translate(px, py);
+          const w = 250, h = 84;
+          card(-w / 2, -h / 2, w, h, { r: 18, stroke: cut > 0.5 ? 'rgba(248,113,113,0.5)' : C.border });
+          dot(-w / 2 + 32, 0, 10, a.color);
+          text(a.name, -w / 2 + 54, 11, { size: 30, weight: 700 });
+          ctx.restore();
+        });
+        const xk = backOut(prog(t, S + 4.6 + i * 0.12, S + 5.0 + i * 0.12));
+        if (xk > 0) { ctx.save(); ctx.translate(px + 125, py - 42); ctx.scale(xk, xk); dot(0, 0, 22, C.red); text('✕', 0, 2, { size: 26, weight: 800, color: '#fff', align: 'center', base: 'middle' }); ctx.restore(); }
+      });
+      personNode(cx, cy, 70, 1, cut > 0.3 ? 1 : 0);
+      alpha(easeOut(prog(t, S + 3.3, S + 3.8)), () =>
+        pill('IdP: Alice deprovisioned', cx, cy - 140, { size: 26, color: C.red, fill: 'rgba(248,113,113,0.1)', stroke: 'rgba(248,113,113,0.5)' }));
+      alpha(easeOut(prog(t, S + 5.4, S + 5.9)), () =>
+        pill('event: person.deprovisioned  ·  4 links revoked', cx, cy + 255, { size: 26, font: MONO, color: C.fg, fill: 'rgba(3,7,18,0.9)', stroke: C.border }));
+    });
+  });
+  caption('Every lookup is scoped, rate-limited and audited.', t, S + 0.5, S + 3.6);
+  caption('Offboard someone in your IdP, and every link is revoked.', t, S + 3.8, E - 0.2);
+}
+
+// ---- scene 7: outro (58-66) -----------------------------------------------------------------
+function sceneOutro(t) {
+  const S = 58;
+  const e = Math.min(easeOut(prog(t, S, S + 0.7)), 1 - easeInOut(prog(t, DURATION - 1.2, DURATION)));
+  alpha(e, () => {
+    const k = backOut(prog(t, S + 0.1, S + 0.9));
+    ctx.save(); ctx.translate(W / 2, 330); ctx.scale(lerp(0.6, 1, clamp(k)), lerp(0.6, 1, clamp(k))); logo(0, 0, 170); ctx.restore();
+    alpha(easeOut(prog(t, S + 0.5, S + 1.2)), () => text('OpenResolve', W / 2, 545, { size: 112, weight: 800, align: 'center', spacing: -3 }));
+    alpha(easeOut(prog(t, S + 1.1, S + 1.8)), () =>
+      text('Identity resolution API and SDK  ·  Open source  ·  Self-hosted', W / 2, 625, { size: 36, weight: 500, color: C.muted, align: 'center' }));
+    alpha(easeOut(prog(t, S + 1.9, S + 2.6)), () => {
+      pill('github.com/PawanPatil19/openresolve', W / 2, 745, { size: 32, font: MONO, color: C.fg, fill: 'rgba(229,231,235,0.06)', stroke: C.border });
+      pill('openresolve.vercel.app', W / 2, 845, { size: 32, font: MONO });
+    });
+  });
+}
+
+// ---- frame ----------------------------------------------------------------------------------
+function render(t) {
+  ctx.save();
+  background(t);
+  if (t < 6.2) sceneTitle(t);
+  if (t > 5.9 && t < 16.1) sceneProblem(t);
+  if (t > 15.9 && t < 25.1) sceneFixes(t);
+  if (t > 24.9 && t < 39.1) sceneGraph(t);
+  if (t > 38.9 && t < 50.1) sceneCode(t);
+  if (t > 49.9 && t < 58.1) sceneTrust(t);
+  if (t > 57.9) sceneOutro(t);
+  ctx.restore();
+}
+window.DURATION = DURATION;
+window.render = render;
+
+// Real-time preview when opened directly (render.mjs sets ?capture).
+if (!location.search.includes('capture')) {
+  document.fonts.ready.then(() => {
+    const start = performance.now();
+    const loop = () => { render(((performance.now() - start) / 1000) % DURATION); requestAnimationFrame(loop); };
+    loop();
+  });
+}
+</script>
+</body>
+</html>
