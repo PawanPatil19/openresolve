@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OpenResolve docs</title>
-  <meta name="description" content="Quickstart, concepts, the resolve API, client policy, providers, SSO and deployment for OpenResolve.">
+  <meta name="description" content="Quickstart, concepts, the Python SDK, the resolve API and change feed, client policy, providers, SSO and deployment for OpenResolve.">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/styles.css">
 </head>
@@ -27,11 +27,13 @@
         <li><a href="#overview">Overview</a></li>
         <li><a href="#quickstart">Quickstart</a></li>
         <li><a href="#concepts">Concepts</a></li>
+        <li><a href="#sdk">Python SDK</a></li>
       </ul>
       <h4>API</h4>
       <ul>
         <li><a href="#resolve">Resolve</a></li>
         <li><a href="#batch">Batch resolve</a></li>
+        <li><a href="#events">Change feed</a></li>
         <li><a href="#errors">Errors</a></li>
         <li><a href="#clients">Clients and policy</a></li>
         <li><a href="#scim">SCIM provisioning</a></li>
@@ -49,7 +51,7 @@
 
     <article>
       <h1 id="overview">Documentation</h1>
-      <p>OpenResolve is an open-source, self-hosted identity resolver. It answers one question for your code: <em>who is this person in that tool?</em> For example, CI fails for GitHub user <code>1001</code>, so which Slack user should get the DM?</p>
+      <p>OpenResolve is an open-source, self-hosted identity resolution API and Python SDK. It answers one question for your code: <em>who is this person in that tool?</em> For example, CI fails for GitHub user <code>1001</code>, so which Slack user should get the DM?</p>
       <p>People come from your IdP. Their accounts in GitHub, Slack, Google and Microsoft are linked on immutable IDs, each link carries an assurance level, and answers are served through a purpose-scoped, quota-limited, audited API.</p>
       <div class="note">OpenResolve is an early MVP and is not production-ready yet. See <a href="#status">Status and gaps</a>.</div>
 
@@ -57,12 +59,12 @@
       <p>You need Python 3.11 or newer. This runs on SQLite with mock providers and a seeded demo company of 12 people.</p>
 <pre>git clone https://github.com/PawanPatil19/openresolve
 cd openresolve
-pip install -e ".[dev]"
+pip install -e ".[server,dev]"           <span class="c"># server + dev tools</span>
 python -m openresolve.seed                 <span class="c"># demo company, mock GitHub + Slack</span>
 uvicorn openresolve.main:app --port 8000</pre>
       <ul>
         <li>Admin console: <code>http://localhost:8000/admin</code> (token <code>dev-admin-token</code>)</li>
-        <li>Interactive API docs: <code>http://localhost:8000/docs</code></li>
+        <li>Interactive API docs: <code>http://localhost:8000/docs</code> (the public <code>/v1</code> API only)</li>
       </ul>
       <p>Resolve someone the way a CI notifier would:</p>
 <pre>curl -s localhost:8000/v1/resolve \
@@ -92,7 +94,40 @@ uvicorn openresolve.main:app --port 8000</pre>
       <h3>Conflicts</h3>
       <p>If a second person claims an account that is already linked, the link is frozen and goes to the conflict queue. Frozen links are never resolvable until an admin decides.</p>
 
+      <h2 id="sdk">Python SDK</h2>
+      <p>The SDK is a typed client for the <code>/v1</code> API, with sync (<code>Client</code>) and async (<code>AsyncClient</code>) flavours. Its only dependency is <code>httpx</code>, and importing it never imports server code.</p>
+<pre>pip install openresolve              <span class="c"># the client only</span>
+pip install "openresolve[server]"    <span class="c"># the resolver service</span>
+
+<span class="c"># Not on PyPI yet. Until then, install from Git:</span>
+pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"</pre>
+<pre>from openresolve import Client
+
+client = Client("https://openresolve.internal", token="...", purpose="ci-failure-notification")
+
+r = client.resolve("github:12345", to="slack")     <span class="c"># Resolution | None</span>
+if r is not None:
+    r.ref           <span class="c"># "slack:T0ACME:U0XYZ"  stable, immutable</span>
+    r.external_id   <span class="c"># "U0XYZ"  address people by this, never by handle</span>
+    r.handle        <span class="c"># "alice"  display only, may change</span>
+    r.assurance     <span class="c"># Assurance.A3</span>
+    r.fresh_until   <span class="c"># UTC datetime the answer is guaranteed until</span>
+
+client.resolve_many(["github:1", "github:2"], to="slack")   <span class="c"># {"github:1": Resolution | None, ...}</span>
+client.sync_revocations()                                    <span class="c"># evict cached answers for changed links</span>
+client.close()                                               <span class="c"># or: with Client(...) as client:</span></pre>
+      <ul>
+        <li><strong>Misses are <code>None</code>, not errors.</strong> That includes "not permitted" and answers below your <code>min_assurance</code>.</li>
+        <li><strong>Retries</strong> on 429, connection errors, timeouts and 502/503/504, with jittered exponential backoff. A <code>Retry-After</code> longer than <code>max_retry_after</code> raises <code>RateLimitedError</code> at once.</li>
+        <li><strong>Caching</strong>: hits are cached until <code>fresh_until</code> (capped by <code>cache_max_ttl</code>, 900s by default), and misses for <code>negative_ttl</code> (60s).</li>
+        <li><strong>Revocation</strong>: if you cache, call <code>sync_revocations()</code> every 30 to 60 seconds, or keep <code>cache_max_ttl</code> as short as the delay you can accept after someone is offboarded.</li>
+        <li><strong>Tokens</strong>: <code>token</code> can be a callable, called per request, so short-lived workload tokens work.</li>
+        <li>One <code>Client</code> is thread-safe. Share it across the process.</li>
+      </ul>
+      <p>The full reference, with every argument, <code>AsyncClient</code> and the data types, is in <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/python-sdk.md">docs/python-sdk.md</a>.</p>
+
       <h2 id="resolve">Resolve</h2>
+      <p>The REST reference below is for calling OpenResolve from any language. The full spec is <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/api.md">docs/api.md</a>, with an OpenAPI file at <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/openapi.json">docs/openapi.json</a>.</p>
       <p><code>POST /v1/resolve</code> resolves one subject to the same person's identity in another provider.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
@@ -114,23 +149,7 @@ uvicorn openresolve.main:app --port 8000</pre>
   "fresh_until": "2026-11-28T06:00:00Z"
 }</pre>
       <p>Cache the answer until <code>fresh_until</code> at most.</p>
-      <h3>From Python</h3>
-<pre>import os, httpx
-
-def resolve(subject: str, to: str, purpose: str) -> dict | None:
-    r = httpx.post(
-        f"{os.environ['OPENRESOLVE_URL']}/v1/resolve",
-        headers={"Authorization": f"Bearer {os.environ['OPENRESOLVE_TOKEN']}"},
-        json={"from": subject, "to": to, "purpose": purpose},
-        timeout=5,
-    )
-    if r.status_code == 404:
-        return None          # not linked, or this client may not ask
-    r.raise_for_status()
-    return r.json()
-
-resolve("github:1001", "slack", "ci-failure-notification")</pre>
-      <div class="note">A Python SDK is in progress. Until it ships, call the REST API directly as above.</div>
+      <p>From Python, use the <a href="#sdk">SDK</a> instead of calling this endpoint by hand.</p>
 
       <h2 id="batch">Batch resolve</h2>
       <p><code>POST /v1/resolve:batch</code> resolves up to 50 subjects to one provider. Results come back in request order, with <code>null</code> for any subject that was not found. Each subject counts against the client's quota.</p>
@@ -140,6 +159,32 @@ resolve("github:1001", "slack", "ci-failure-notification")</pre>
 
 {"results": [{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}, null]}</pre>
       <p>If the client may not resolve this provider pair or purpose at all, the whole request gets the uniform 404.</p>
+
+      <h2 id="events">Change feed</h2>
+      <p><code>GET /v1/events</code> is a feed of link changes, oldest first, for dropping cached answers early. Only clients with <code>events: true</code> in <code>clients.yaml</code> may read it; any other client gets the uniform 404. Each call costs one quota unit.</p>
+<pre>curl -s "$OPENRESOLVE_URL/v1/events?after=40&amp;limit=100" \
+  -H "Authorization: Bearer $OPENRESOLVE_TOKEN"
+
+{
+  "events": [
+    {"id": 41, "type": "identity.revoked", "refs": ["slack:T0ACME:U0ALICE"], "occurred_at": "..."},
+    {"id": 44, "type": "person.deprovisioned", "refs": ["github:acme:12345", "slack:T0ACME:U0BOB"], "occurred_at": "..."}
+  ],
+  "next": 44
+}</pre>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Type</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr><td><code>identity.revoked</code>, <code>person.deprovisioned</code>, <code>person.suspended</code></td><td>Drop every cached answer whose source or target ref is in <code>refs</code>.</td></tr>
+          <tr><td><code>identity.linked</code>, <code>person.reactivated</code></td><td>Also drop cached misses for those providers, so the new link shows up sooner.</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li>Store <code>next</code> and pass it as <code>after</code> on the next poll. Ids increase but are not contiguous, so never infer missed events from gaps.</li>
+        <li>The feed is filtered per client and reveals nothing <code>/v1/resolve</code> would not. It carries refs only: no names, emails or reasons.</li>
+        <li>Reading does not consume events, so any number of consumers can poll with their own cursors.</li>
+        <li>The SDK's <code>sync_revocations()</code> does all of this for you.</li>
+      </ul>
 
       <h2 id="errors">Errors</h2>
       <div class="table-wrap"><table>
@@ -163,16 +208,18 @@ resolve("github:1001", "slack", "ci-failure-notification")</pre>
       - { from: github, to: microsoft }
       - { from: github, to: google }
     min_assurance: A2
+    events: true                         <span class="c"># may read GET /v1/events</span>
     quota: { per_minute: 600 }</pre>
       <ul>
         <li><strong>purposes</strong>: the only <code>purpose</code> values this client may send.</li>
         <li><strong>allow</strong>: the provider pairs it may resolve.</li>
         <li><strong>min_assurance</strong>: the lowest link level it will ever receive.</li>
+        <li><strong>events</strong>: whether it may read the change feed.</li>
         <li><strong>quota</strong>: requests per minute. Each batch subject counts as one.</li>
       </ul>
 
       <h2 id="scim">SCIM provisioning</h2>
-      <p>Point your IdP's SCIM 2.0 app at <code>/scim/v2/Users</code> with the bearer token in <code>OPENRESOLVE_SCIM_TOKEN</code>. The SCIM <code>externalId</code> is stored as the person's IdP subject. Deactivating or deleting a user deprovisions the person: every link is revoked, open suggestions are dismissed and a <code>person.deprovisioned</code> event is written to the outbox.</p>
+      <p>Point your IdP's SCIM 2.0 app at <code>/scim/v2/Users</code> with the bearer token in <code>OPENRESOLVE_SCIM_TOKEN</code>. The SCIM <code>externalId</code> is stored as the person's IdP subject. Deactivating or deleting a user deprovisions the person: every link is revoked, open suggestions are dismissed and a <code>person.deprovisioned</code> event appears on the <a href="#events">change feed</a>.</p>
 
       <h2 id="providers">Providers</h2>
       <p>Sync pulls accounts from each enabled provider (<code>OPENRESOLVE_PROVIDERS</code>, default <code>github,slack,google,microsoft</code>). <code>OPENRESOLVE_PROVIDER_MODE=mock</code> is the default and serves fixtures. Set it to <code>live</code> to call real APIs, or switch one provider at a time with <code>OPENRESOLVE_PROVIDER_MODE_&lt;NAME&gt;</code>, for example <code>OPENRESOLVE_PROVIDER_MODE_SLACK=live</code>.</p>
@@ -242,8 +289,9 @@ resolve("github:1001", "slack", "ci-failure-notification")</pre>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
         <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>
-        <li>Outbox events are not yet published to Pub/Sub or webhooks.</li>
-        <li>Not built yet: Jira, PagerDuty and GitLab providers, a Python SDK, OPA/Cedar policy.</li>
+        <li>The change feed is poll-only, with no retention or pruning of old events yet.</li>
+        <li>The public API is <code>v1</code> but still pre-1.0: fields may be added.</li>
+        <li>Not built yet: push delivery of events (webhooks or Pub/Sub), SDKs for languages other than Python, Jira, PagerDuty and GitLab providers, OPA/Cedar policy.</li>
       </ul>
       <p>Follow progress and open issues on <a href="https://github.com/PawanPatil19/openresolve">GitHub</a>.</p>
     </article>
