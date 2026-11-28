@@ -27,24 +27,26 @@ from openresolve.models import (
 )
 from openresolve.services import lifecycle, linking, sync
 from openresolve.services.linking import LinkError
-from openresolve.services.shared_state import client_ip, login_blocked, record_login_failure
+from openresolve.services.shared_state import client_ip, record_login_failure
 
 TOKEN_ACTOR = "admin:token"
 
 
 def require_admin(request: Request, authorization: str | None = Header(default=None),
                   db: Session = Depends(get_db)) -> str:
-    """Check the admin bearer token and return the audit actor. Rate-limited per client IP."""
-    ip = client_ip(request)
-    wait = login_blocked(db, ip)
+    """Check the admin bearer token and return the audit actor.
+
+    A valid token always gets through, so nobody can lock out the break-glass path. Only failures are
+    counted per client IP, and only failures over the budget get 429.
+    """
+    expected = f"Bearer {settings.admin_token}"
+    if authorization and hmac.compare_digest(authorization.encode(), expected.encode()):
+        return TOKEN_ACTOR
+    wait = record_login_failure(db, client_ip(request))
     if wait:
         raise HTTPException(status_code=429, detail="too many failed admin attempts",
                             headers={"Retry-After": str(wait)})
-    expected = f"Bearer {settings.admin_token}"
-    if not authorization or not hmac.compare_digest(authorization.encode(), expected.encode()):
-        record_login_failure(db, ip)
-        raise HTTPException(status_code=401, detail="invalid admin token")
-    return TOKEN_ACTOR
+    raise HTTPException(status_code=401, detail="invalid admin token")
 
 
 router = APIRouter(prefix="/admin/api", tags=["admin"], dependencies=[Depends(require_admin)])

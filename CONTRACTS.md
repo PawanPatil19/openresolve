@@ -61,12 +61,12 @@ def resolve(db, client: Client, *, from_ref: str, to_provider: str, purpose: str
 | `POST /v1/resolve`, `POST /v1/resolve:batch` | resolve | client bearer token (clients.yaml) |
 | `GET /v1/events?after=&limit=` change feed (refs only, from `outbox_event`; never marks rows delivered) | resolve | client bearer token, and `events: true` in clients.yaml (else uniform 404) |
 | `/scim/v2/Users` (POST, GET by id, PATCH, PUT, DELETE) | lifecycle | `Bearer settings.scim_token` |
-| `/admin/api/*` JSON (people, identities, queues, link, revoke, conflicts, suggestions, sync, audit) | lifecycle | `Bearer settings.admin_token` (actor `admin:token`); failures rate-limited per IP (10 / 5 min → 429) |
+| `/admin/api/*` JSON (people, identities, queues, link, revoke, conflicts, suggestions, sync, audit) | lifecycle | `Bearer settings.admin_token` (actor `admin:token`); a valid token always passes; failures counted per IP (over 10 / 5 min → 429) |
 | `GET /me/login`, `GET /me/callback`, `POST /me/logout` (+ `POST /me/dev-login` in dev only) person OIDC SSO | sso | none → sets signed person-session cookie (`openresolve_person`, path `/me`, 8 h, SameSite=Lax) |
 | `GET /me` self-view; `POST /me/identities/{id}/remove` (own A2 links only) | sso | person session; POST needs per-session CSRF |
 | `GET /me/link/{github,google,microsoft}/start`, `GET /me/link/{provider}/callback` A2 self-claim | sso | person session (person_id never a parameter) + signed single-use state bound to cookie |
-| `GET /admin/login`, `GET /admin/callback`, `POST /admin/logout` admin OIDC SSO | ui | none → signed admin-session cookie (`openresolve_admin`, path `/admin`, 8 h, SameSite=Strict); allowed if in `settings.admin_group` (claim `settings.admin_groups_claim`) or `settings.admins`; else 403, or 503 if neither is set |
-| `POST /admin/login` token paste | ui | `settings.admin_token`; only in dev mode or with `OPENRESOLVE_ADMIN_TOKEN_LOGIN=1` (else 404); shares the per-IP failure limit |
+| `GET /admin/login`, `GET /admin/callback`, `POST /admin/logout` admin OIDC SSO | ui | none → signed admin-session cookie (`openresolve_admin`, path `/admin`, 8 h, SameSite=Strict); allowed if in `settings.admin_group` (claim `settings.admin_groups_claim`) or `settings.admins`; else 403, or 503 if neither is set. Multi-tenant issuer: group/email only for `tid` in `settings.admin_tenants`. Sessions carry a fingerprint of the SSO/admin settings and die when they change |
+| `POST /admin/login` token paste | ui | `settings.admin_token`; only in dev mode or with `OPENRESOLVE_ADMIN_TOKEN_LOGIN=1` (else 404); a valid token always passes; failures share the per-IP limit |
 | `/admin/*` HTML UI | ui | admin-session cookie; POST needs per-session CSRF |
 | `/healthz` | main | none |
 

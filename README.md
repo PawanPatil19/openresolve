@@ -238,9 +238,18 @@ Say who is an admin with one or both of:
   `OPENRESOLVE_ADMIN_GROUPS_CLAIM` (default `groups`). In Okta, add a groups claim to the ID token. In Entra,
   group claims are object ids unless you configure names.
 - `OPENRESOLVE_ADMINS`: a comma-separated allowlist. An entry with `@` matches the `email` claim only when
-  `email_verified` is true. Any other entry matches the IdP `sub` claim.
+  `email_verified` is true (boolean or the string `"true"`). Any other entry matches the IdP `sub` claim.
 
 With neither set, admin sign-in returns `503`. Someone who signs in but matches neither gets `403`.
+
+With a multi-tenant Entra issuer (`/common`, `/organizations`), anyone can create a group with the same name, or
+an account with any email, in their own tenant. So group and email matches count only when the token's `tid` is
+in `OPENRESOLVE_ADMIN_TENANTS` (comma-separated tenant ids). Without it, only `sub` entries work. A
+tenant-specific issuer does not need this.
+
+Changing any SSO or admin-access setting (issuer, client id, group, groups claim, allowlist, admin tenants) ends
+every SSO admin session. So does turning SSO off. Remove someone from the allowlist, restart, and their session
+stops working.
 
 Each admin's actions are written to `link_event` as `admin:<verified email>`, or `admin:<sub>` when the token has
 no verified email. The console shows the signed-in admin's name.
@@ -250,9 +259,11 @@ The shared `OPENRESOLVE_ADMIN_TOKEN` stays as a break-glass and automation path.
 the token into the console works only in dev mode, or with `OPENRESOLVE_ADMIN_TOKEN_LOGIN=1`. Rotating the token
 ends every token session. SSO sessions are not affected.
 
-Failed token attempts (console paste or API bearer) are limited to 10 per client IP per 5 minutes. After that the
-server returns `429` with `Retry-After`, even for the right token. Failures are stored in the `auth_failure` table,
-so the limit holds across replicas. Behind a proxy, run uvicorn with `--proxy-headers` so it sees the real client IP.
+Failed token attempts (console paste or API bearer) are counted per client IP. After 10 failures in 5 minutes,
+further wrong tokens get `429` with `Retry-After`. A valid token always gets through, so nobody can lock out the
+break-glass path by failing on purpose. Each failure is stored in the `auth_failure` table before the server
+decides, so the limit holds across replicas and under parallel bursts. Behind a proxy, run uvicorn with
+`--proxy-headers` so it sees the real client IP.
 
 ## Stubbed in this MVP
 
@@ -281,10 +292,13 @@ listed in [CHANGELOG.md](CHANGELOG.md). Known gaps:
 - Dev mode is off by default. Unless `OPENRESOLVE_DEV_MODE=1`, the app refuses to start while any secret still has
   its public dev default, while the clients file is the bundled demo, or while any client has a plain `dev_token`.
 - Single-use OAuth states, quotas and sessions are held in memory, so this runs on one replica only. Logout does not revoke a session server-side (sessions expire after 8h). Rotating the admin token revokes all admin sessions.
-- Admins sign in with SSO (see [Admin SSO](#admin-sso)). Group membership and the allowlist are checked at sign-in
-  only, so a removed admin keeps access until the 8-hour session ends. There is no dual approval for manual links.
-- The failed-login limit is per client IP. Many users behind one NAT share a budget, and an attacker on that
-  address can lock out the break-glass token for 5 minutes.
+- Admins sign in with SSO (see [Admin SSO](#admin-sso)). Group membership in the IdP is checked only at sign-in:
+  OpenResolve cannot ask the IdP later. Someone removed from the group in the IdP keeps access until their
+  8-hour session ends. Changing the allowlist or admin settings here ends sessions at once. There is no dual
+  approval for manual links.
+- The failed-token limit does not stop guessing by itself, because a valid token always works. It slows and
+  flags noisy attempts. Use a long random admin token (for example `python -c "import secrets;
+  print(secrets.token_urlsafe(32))"`).
 - PII encryption uses a local Fernet key. KMS envelope encryption is not wired.
 - 401 and 422 requests (resolve and events) are not written to `access_log`.
 

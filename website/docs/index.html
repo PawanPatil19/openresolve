@@ -301,9 +301,11 @@ steps:
         <li><code>OPENRESOLVE_ADMIN_GROUP</code>: a group name. It must appear in the ID-token claim named by <code>OPENRESOLVE_ADMIN_GROUPS_CLAIM</code> (default <code>groups</code>).</li>
         <li><code>OPENRESOLVE_ADMINS</code>: a comma-separated allowlist. An entry with <code>@</code> matches the email only when the IdP marks it verified (<code>email_verified</code>). Any other entry matches the IdP <code>sub</code> claim.</li>
       </ul>
+      <p>With a multi-tenant Entra issuer (<code>/common</code> or <code>/organizations</code>), group and email matches count only for tenants listed in <code>OPENRESOLVE_ADMIN_TENANTS</code>. Anyone can make a same-named group in their own tenant. Without it, only <code>sub</code> entries work.</p>
+      <p>Changing any SSO or admin-access setting ends every SSO admin session, and so does turning SSO off. Group membership in the IdP is checked only at sign-in.</p>
       <p>Set one or both. With neither, admin sign-in returns <code>503</code>. Each admin's actions are audited as <code>admin:&lt;verified email&gt;</code>, or <code>admin:&lt;sub&gt;</code> when the token has no verified email. The console shows who is signed in.</p>
       <p>The shared <code>OPENRESOLVE_ADMIN_TOKEN</code> is a break-glass and automation path. It works as a bearer token for <code>/admin/api/*</code>, and those calls are audited as <code>admin:token</code>. Pasting the token into the console works only in dev mode, or when <code>OPENRESOLVE_ADMIN_TOKEN_LOGIN=1</code>. Rotating the token ends every token session.</p>
-      <p>Failed token attempts, in the console or as an API bearer, are limited to 10 per client IP per 5 minutes. After that the server returns <code>429</code> with <code>Retry-After</code>. Failures are stored in the database, so the limit holds across replicas. Behind a proxy, run uvicorn with <code>--proxy-headers</code> so it sees the real client IP.</p>
+      <p>Failed token attempts, in the console or as an API bearer, are counted per client IP. After 10 failures in 5 minutes, further wrong tokens get <code>429</code> with <code>Retry-After</code>. A valid token always gets through, so the break-glass path cannot be locked out. Failures are stored in the database, so the limit holds across replicas. Behind a proxy, run uvicorn with <code>--proxy-headers</code> so it sees the real client IP.</p>
 
       <h2 id="deploy">Deployment</h2>
       <p>OpenResolve is one stateless FastAPI service plus a database. Use the included <code>Dockerfile</code> and Postgres through <code>OPENRESOLVE_DATABASE_URL</code>.</p>
@@ -319,6 +321,7 @@ steps:
           <tr><td><code>OPENRESOLVE_ADMIN_GROUP</code></td><td>IdP group whose members may use the admin console.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMIN_GROUPS_CLAIM</code></td><td>ID-token claim that lists groups. Default <code>groups</code>.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMINS</code></td><td>Comma-separated admin allowlist: IdP <code>sub</code> values or verified emails.</td></tr>
+          <tr><td><code>OPENRESOLVE_ADMIN_TENANTS</code></td><td>Multi-tenant Entra issuer only: tenant ids whose group claims and emails count for admin access.</td></tr>
           <tr><td><code>OPENRESOLVE_ADMIN_TOKEN_LOGIN</code></td><td>Set to <code>1</code> to allow pasting the admin token into the console outside dev mode. Off by default.</td></tr>
           <tr><td><code>OPENRESOLVE_BASE_URL</code></td><td>Public URL, used for OAuth redirects.</td></tr>
         </tbody>
@@ -342,7 +345,8 @@ steps:
       <ul>
         <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
-        <li>Admin group membership is checked at sign-in only. A removed admin keeps access until the 8-hour session ends. There is no dual approval for manual links.</li>
+        <li>Admin group membership in the IdP is checked only at sign-in. Someone removed from the group keeps access until the 8-hour session ends. There is no dual approval for manual links.</li>
+        <li>The failed-token limit does not stop token guessing by itself, because a valid token always works. Use a long random admin token.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>
         <li>The change feed is poll-only, with no retention or pruning of old events yet. A client that does not poll it may serve a cached answer for up to 15 minutes after a link is revoked.</li>
         <li>The public API is <code>v1</code> but still pre-1.0: fields may be added.</li>

@@ -87,6 +87,14 @@ class Settings:
     admins: list[str] = field(
         default_factory=lambda: [a.strip() for a in os.getenv("OPENRESOLVE_ADMINS", "").split(",") if a.strip()]
     )
+    # Multi-tenant Entra issuer (/common, /organizations): tenant ids (tid) whose group claims and emails count
+    # for admin access. Anyone can create a same-named group in their own tenant, so without this only `sub`
+    # entries in OPENRESOLVE_ADMINS work with such an issuer.
+    admin_tenants: list[str] = field(
+        default_factory=lambda: [
+            t.strip().lower() for t in os.getenv("OPENRESOLVE_ADMIN_TENANTS", "").split(",") if t.strip()
+        ]
+    )
     # The HTML token-paste login at /admin/login. On in dev mode; elsewhere only with this set to 1.
     # Bearer calls to /admin/api/* always accept the admin token (break-glass and automation).
     admin_token_login: bool = field(default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_TOKEN_LOGIN", "0") == "1")

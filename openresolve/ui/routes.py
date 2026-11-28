@@ -123,18 +123,30 @@ def admin_rules_configured() -> bool:
     return bool(settings.admin_group or settings.admins)
 
 
+def _rules_fp() -> str:
+    """Fingerprint of the SSO and admin-access settings. Changing any of them (removing someone from
+    OPENRESOLVE_ADMINS, renaming the group, another IdP) ends every SSO admin session."""
+    rules = [settings.oidc_issuer, settings.oidc_client_id, settings.admin_group, settings.admin_groups_claim,
+             sorted(settings.admins), sorted(settings.admin_tenants)]
+    return _mac("admin-rules", json.dumps(rules, separators=(",", ":")))
+
+
+def session_valid(sess: dict) -> bool:
+    """Re-checked on every request: token sessions need the same token and token login on; SSO sessions
+    need SSO and admin rules still configured, and unchanged."""
+    if sess.get("kind") == "token":
+        return token_login_enabled() and hmac.compare_digest(str(sess.get("tfp", "")), _token_fp())
+    if sess.get("kind") == "sso":
+        return (sso_configured() and admin_rules_configured()
+                and hmac.compare_digest(str(sess.get("afp", "")), _rules_fp()))
+    return False
+
+
 def current_session(request: Request) -> dict | None:
     sess = unsign("session", request.cookies.get(SESSION_COOKIE))
     if sess is None or not isinstance(sess.get("nonce"), str) or not isinstance(sess.get("actor"), str):
         return None
-    if sess.get("kind") == "token":
-        # Token sessions die when the token rotates or token login is switched off.
-        if not token_login_enabled() or not hmac.compare_digest(str(sess.get("tfp", "")), _token_fp()):
-            return None
-        return sess
-    if sess.get("kind") == "sso":
-        return sess
-    return None
+    return sess if session_valid(sess) else None
 
 
 def require_admin(request: Request) -> dict:
@@ -332,6 +344,8 @@ def _issue_session(resp: Response, request: Request, *, kind: str, actor: str, n
     payload = {"kind": kind, "actor": actor[:128], "name": name[:200], "nonce": secrets.token_urlsafe(16)}
     if kind == "token":
         payload["tfp"] = _token_fp()
+    else:
+        payload["afp"] = _rules_fp()
     resp.set_cookie(SESSION_COOKIE, sign("session", payload, SESSION_TTL), max_age=SESSION_TTL, httponly=True,
                     samesite="strict", path="/admin", secure=_secure(request))
 
@@ -349,15 +363,37 @@ def _login_provider(http) -> oidc.OIDCProvider:
 
 
 def _verified_email(claims: dict) -> str | None:
-    email = claims.get("email")
-    if isinstance(email, str) and "@" in email and claims.get("email_verified") is True:
-        return email.strip().lower()
+    email, verified = claims.get("email"), claims.get("email_verified")
+    # Some IdPs send email_verified as the string "true".
+    if verified is True or (isinstance(verified, str) and verified.strip().lower() == "true"):
+        if isinstance(email, str) and "@" in email:
+            return email.strip().lower()
     return None
 
 
-def is_admin(claims: dict) -> bool:
-    """In ``admin_group`` (via ``admin_groups_claim``), or ``sub`` / verified email listed in ``admins``."""
-    if settings.admin_group:
+MULTI_TENANT_SEGMENTS = ("common", "organizations", "consumers")
+
+
+def multi_tenant_issuer(http) -> bool:
+    """True for an Entra issuer shared by many tenants (``/common``, ``/organizations``, ``{tenantid}``)."""
+    path = [p.lower() for p in settings.oidc_issuer.rstrip("/").split("/")]
+    if any(seg in path for seg in MULTI_TENANT_SEGMENTS):
+        return True
+    try:
+        return "{tenantid}" in _login_provider(http).metadata()["issuer"]
+    except oidc.OIDCError:
+        return True  # cannot tell: be strict
+
+
+def is_admin(claims: dict, *, multi_tenant: bool = False) -> bool:
+    """In ``admin_group`` (via ``admin_groups_claim``), or ``sub`` / verified email listed in ``admins``.
+
+    With a multi-tenant issuer, group and email matches count only for a ``tid`` in ``admin_tenants``:
+    anyone can make a same-named group, or an account with any email, in their own tenant.
+    """
+    tid = claims.get("tid")
+    tenant_ok = not multi_tenant or (isinstance(tid, str) and tid.lower() in settings.admin_tenants)
+    if settings.admin_group and tenant_ok:
         groups = claims.get(settings.admin_groups_claim)
         if isinstance(groups, str):
             groups = [groups]
@@ -366,11 +402,16 @@ def is_admin(claims: dict) -> bool:
     sub, email = claims.get("sub"), _verified_email(claims)
     for entry in settings.admins:
         if "@" in entry:
-            if email is not None and entry.lower() == email:
+            if tenant_ok and email is not None and entry.lower() == email:
                 return True
         elif isinstance(sub, str) and entry == sub:
             return True
     return False
+
+
+def flow_cookie_name(state: str) -> str:
+    """One flow cookie per sign-in attempt, so a second tab does not break the first."""
+    return f"{LOGIN_FLOW_COOKIE}_{hashlib.sha256(state.encode()).hexdigest()[:16]}"
 
 
 def admin_identity(claims: dict) -> tuple[str, str]:
@@ -403,7 +444,7 @@ def _start_sso(request: Request, db: Session, nxt: str, http) -> Response:
         return message(request, db, "Sign-in unavailable", "The identity provider could not be reached. "
                        "Try again later.", 502)
     resp = RedirectResponse(url, status_code=303)
-    resp.set_cookie(LOGIN_FLOW_COOKIE, sign("admin-login", {"s": state, "n": nonce, "v": verifier, "next": nxt},
+    resp.set_cookie(flow_cookie_name(state), sign("admin-login", {"s": state, "n": nonce, "v": verifier, "next": nxt},
                                             FLOW_TTL),
                     max_age=FLOW_TTL, httponly=True, samesite="lax", path=LOGIN_FLOW_PATH, secure=_secure(request))
     _harden(resp)
@@ -432,7 +473,7 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
     if error:
         return message(request, db, "Sign-in cancelled", "The identity provider did not sign you in.", 400,
                        action=again)
-    flow = unsign("admin-login", request.cookies.get(LOGIN_FLOW_COOKIE))
+    flow = unsign("admin-login", request.cookies.get(flow_cookie_name(state))) if state else None
     from openresolve.auth.session import used_flows
     if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
             or not used_flows.consume("admin-login:" + state, flow["exp"])):
@@ -446,7 +487,7 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
     except oidc.OIDCError:
         return message(request, db, "Sign-in failed", "We could not verify your sign-in. Try again.", 400,
                        action=again)
-    if not is_admin(claims):
+    if not is_admin(claims, multi_tenant=multi_tenant_issuer(http)):
         return message(request, db, "Not an admin", "You signed in, but your account is not allowed to use the "
                        "admin console. Ask an administrator to add you to the admin group.", 403)
     actor, name = admin_identity(claims)
@@ -455,7 +496,7 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
     # A same-site page that moves on by itself does.
     resp = message(request, db, "Signed in", f"Signed in as {name}.", 200, action=(nxt, "Continue"), refresh=nxt)
     _issue_session(resp, request, kind="sso", actor=actor, name=name)
-    resp.delete_cookie(LOGIN_FLOW_COOKIE, path=LOGIN_FLOW_PATH)
+    resp.delete_cookie(flow_cookie_name(state), path=LOGIN_FLOW_PATH)
     return resp
 
 
@@ -463,16 +504,15 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
 def login(request: Request, token: str = Form(""), next: str = Form("/admin"), db: Session = Depends(get_db)):
     if not token_login_enabled():
         raise HTTPException(status_code=404)
-    from openresolve.services.shared_state import client_ip, login_blocked, record_login_failure
-    ip = client_ip(request)
+    from openresolve.services.shared_state import client_ip, record_login_failure
     ctx = {"next": _safe_next(next), "sso": sso_configured()}
-    if wait := login_blocked(db, ip):
-        page = render(request, db, "login.html", {**ctx, "error": "Too many failed attempts. Try again later."},
-                      status=429)
-        page.headers["Retry-After"] = str(wait)
-        return page
+    # A valid token always gets in. Only failures are counted, and only failures over the budget get 429.
     if not token or not hmac.compare_digest(token.encode(), settings.admin_token.encode()):
-        record_login_failure(db, ip)
+        if wait := record_login_failure(db, client_ip(request)):
+            page = render(request, db, "login.html",
+                          {**ctx, "error": "Too many failed attempts. Try again later."}, status=429)
+            page.headers["Retry-After"] = str(wait)
+            return page
         return render(request, db, "login.html", {**ctx, "error": "That token is not valid."}, status=401)
     resp = redirect(_safe_next(next))
     _issue_session(resp, request, kind="token", actor=TOKEN_ACTOR, name="admin token")
