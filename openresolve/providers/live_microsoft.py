@@ -86,7 +86,7 @@ class MicrosoftEntraProvider:
 
     def list_accounts(self) -> list[ProviderAccountRecord]:
         out, seen = [], set()
-        url: str | None = f"{self.graph_url}/users"
+        url: str = f"{self.graph_url}/users"
         params: dict | None = {"$select": SELECT, "$top": 999}
         for _ in range(MAX_PAGES):
             body = self._get(url, params)
@@ -108,9 +108,10 @@ class MicrosoftEntraProvider:
                         verified_email=(u.get("mail") or None) if member else None))
             except (KeyError, TypeError) as e:
                 raise ProviderError(f"microsoft: unexpected /users shape ({e!r})") from e
-            url, params = body.get("@odata.nextLink"), None  # nextLink already carries $select/$skiptoken
-            if not url:
+            next_link = body.get("@odata.nextLink")  # nextLink already carries $select/$skiptoken
+            if not next_link:
                 return out
-            if not same_origin(url, self.graph_url):
+            if not same_origin(next_link, self.graph_url):
                 raise ProviderError("microsoft: @odata.nextLink points outside the Graph endpoint")
+            url, params = next_link, None
         raise ProviderError("microsoft: pagination did not terminate")

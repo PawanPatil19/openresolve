@@ -29,7 +29,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from openresolve.api.me import go, message, render
@@ -179,7 +179,8 @@ def dev_account(provider: str, dev_id: str, dev_handle: str, dev_tenant: str) ->
 
 def dev_defaults(provider: str) -> dict:
     return {
-        "github": {"tenant": settings.github_tenant, "id_label": "GitHub user id (numeric)", "handle_label": "GitHub login"},
+        "github": {"tenant": settings.github_tenant, "id_label": "GitHub user id (numeric)",
+                   "handle_label": "GitHub login"},
         "google": {"tenant": settings.google_tenant, "id_label": "Google account id (sub)", "handle_label": "Email",
                    "tenant_hint": 'Workspace domain (hd), or "consumer" for personal Gmail'},
         "microsoft": {"tenant": settings.microsoft_tenant, "id_label": "Object id (oid)",
@@ -204,11 +205,12 @@ def start(request: Request, provider: str, person: Person = Depends(require_pers
                 "state": state, "allow_signup": "false", "code_challenge": challenge, "code_challenge_method": "S256"})
         else:
             try:
-                url = oidc_provider(provider, http).authorization_url(state=state, nonce=nonce, code_challenge=challenge)
+                url = oidc_provider(provider, http).authorization_url(state=state, nonce=nonce,
+                                                                      code_challenge=challenge)
             except oidc.OIDCError:
                 return message(request, "Provider unavailable",
                                f"{LABELS[provider]} could not be reached. Try again later.", 502, person=person)
-        resp = RedirectResponse(url, status_code=303)
+        resp: Response = RedirectResponse(url, status_code=303)
     else:
         resp = render(request, "me/link_stub.html", {
             "person": person, "provider": provider, "label": LABELS[provider], "state": state,

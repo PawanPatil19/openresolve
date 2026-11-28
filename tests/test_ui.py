@@ -1,14 +1,26 @@
 """Admin console (server-rendered HTML). Uses a local app with only the UI router mounted."""
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from openresolve.crypto import email_hmac, encrypt
-from openresolve.models import (AccessLog, Assurance, Conflict, Identity, IdentityState, LinkEvent, LinkMethod, Person,
-                        PersonStatus, PiiVault, ProviderAccount, Suggestion)
+from openresolve.models import (
+    AccessLog,
+    Assurance,
+    Conflict,
+    Identity,
+    IdentityState,
+    LinkEvent,
+    LinkMethod,
+    Person,
+    PersonStatus,
+    PiiVault,
+    ProviderAccount,
+    Suggestion,
+)
 
 TOKEN = "dev-admin-token"
 
@@ -65,7 +77,7 @@ def seed(db):
         LinkEvent(person_id=alice.person_id, identity_id=gh.identity_id, action="linked", actor="system:sync",
                   reason="SAML external identity"),
         AccessLog(client_id="ci-notifier", purpose="ci_failure", subject_ref="github:acme:1001",
-                  person_id=alice.person_id, result="hit", occurred_at=datetime.now(timezone.utc)),
+                  person_id=alice.person_id, result="hit", occurred_at=datetime.now(UTC)),
         AccessLog(client_id="cve-agent", purpose="cve_alert", subject_ref="github:acme:9999", result="denied"),
     ])
     db.commit()
@@ -343,7 +355,7 @@ def test_sync_via_ui(authed, seed):
 def test_overview_shows_anomaly_signals(authed, db):
     pytest.importorskip("openresolve.services.anomaly")
     db.add_all([AccessLog(client_id="scraper", purpose="p", subject_ref=f"github:acme:{n}", result="miss",
-                          occurred_at=datetime.now(timezone.utc)) for n in range(25)])
+                          occurred_at=datetime.now(UTC)) for n in range(25)])
     db.commit()
     html = authed.get("/admin").text
     assert "Anomaly signals" in html and "scraper" in html

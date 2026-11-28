@@ -48,7 +48,8 @@ def app_http(client, fakes):
 
 
 def mk(db, subject, given, family="X", email=None):
-    p = lifecycle.upsert_person_from_scim(db, {"externalId": subject, "name": {"givenName": given, "familyName": family},
+    p = lifecycle.upsert_person_from_scim(db, {"externalId": subject,
+                                               "name": {"givenName": given, "familyName": family},
                                                "emails": [{"value": email or f"{subject}@acme.example"}]})
     db.commit()
     return p
@@ -150,7 +151,8 @@ def test_oidc_callback_maps_subject_to_session(client, db, sso, app_http, fakes)
     r, q = oidc_login(client, fakes["idp"], "okta-a", nxt="/me")
     assert r.status_code == 303 and r.headers["location"] == "/me"
     cookie = r.headers["set-cookie"]
-    assert "openresolve_person=" in cookie and "HttpOnly" in cookie and "samesite=lax" in cookie.lower() and "Path=/me" in cookie
+    assert "openresolve_person=" in cookie and "HttpOnly" in cookie
+    assert "samesite=lax" in cookie.lower() and "Path=/me" in cookie
     page = client.get("/me")
     assert page.status_code == 200 and a.display_name in page.text
     # Replaying the callback is refused.
@@ -236,7 +238,8 @@ def test_github_link_end_to_end(client, db, monkeypatch, app_http, fakes):
     cb = client.get("/me/link/github/callback", params={"code": "gh-code", "state": q["state"]}, follow_redirects=False)
     assert cb.status_code == 303 and cb.headers["location"] == "/me"
     [ident] = links(db, a)
-    assert (ident.provider, ident.tenant, ident.external_id, ident.handle) == ("github", settings.github_tenant, "5001", "octo")
+    assert (ident.provider, ident.tenant, ident.external_id, ident.handle) == (
+        "github", settings.github_tenant, "5001", "octo")
     assert ident.assurance.value == "A2" and ident.link_method == LinkMethod.self_claim_oauth
     ev = db.query(LinkEvent).filter_by(identity_id=ident.identity_id, action="linked").one()
     assert ev.actor == f"user:{a.person_id}"
@@ -295,15 +298,17 @@ def test_google_bad_nonce_refused(client, db, monkeypatch, app_http, fakes):
     assert r.status_code == 400 and links(db, a) == []
 
 
-@pytest.mark.parametrize("tid,upn", [(TID, "alice@acme.onmicrosoft.com"), (oidc.MSA_CONSUMER_TENANT, "alice@outlook.com")])
+@pytest.mark.parametrize("tid,upn", [(TID, "alice@acme.onmicrosoft.com"),
+                                     (oidc.MSA_CONSUMER_TENANT, "alice@outlook.com")])
 def test_microsoft_link_work_and_personal(client, db, monkeypatch, app_http, fakes, tid, upn):
     live(monkeypatch, "microsoft")
     a = mk(db, "a", "Alice")
     dev_login(client, a)
     r = start(client, "microsoft")
     assert r.headers["location"].startswith(MS_BASE + "/authorize?")
-    q = fakes["microsoft"].approve(r.headers["location"], code="m1", sub="pairwise-sub", oid="00000000-0000-0000-aaaa-000000000001",
-                                   tid=tid, preferred_username=upn, email=upn,
+    q = fakes["microsoft"].approve(r.headers["location"], code="m1", sub="pairwise-sub",
+                                   oid="00000000-0000-0000-aaaa-000000000001", tid=tid,
+                                   preferred_username=upn, email=upn,
                                    iss=f"https://login.microsoftonline.com/{tid}/v2.0")
     cb = client.get("/me/link/microsoft/callback", params={"code": "m1", "state": q["state"]}, follow_redirects=False)
     assert cb.status_code == 303
@@ -366,7 +371,8 @@ def test_dev_stub_links_each_provider(client, db):
     dev_login(client, a)
     for prov, params, expect in (
         ("github", {"dev_id": "5001", "dev_handle": "octo"}, (settings.github_tenant, "5001", "octo")),
-        ("google", {"dev_id": "g-sub", "dev_handle": "a@gmail.com", "dev_tenant": "consumer"}, ("consumer", "g-sub", "a@gmail.com")),
+        ("google", {"dev_id": "g-sub", "dev_handle": "a@gmail.com", "dev_tenant": "consumer"},
+         ("consumer", "g-sub", "a@gmail.com")),
         ("microsoft", {"dev_id": "oid-1", "dev_handle": "a@outlook.com", "dev_tenant": oidc.MSA_CONSUMER_TENANT},
          (oidc.MSA_CONSUMER_TENANT, "oid-1", "a@outlook.com")),
     ):
@@ -440,8 +446,8 @@ def test_sso_login_refuses_foreign_tenant_on_common_issuer(client, db, monkeypat
     def attempt():
         c = TestClient(client.app)
         r = c.get("/me/login", follow_redirects=False)
-        q = fakes["microsoft"].approve(r.headers["location"], code="m-login", oid="00000000-0000-0000-aaaa-000000000001",
-                                       tid=evil, iss=f"https://login.microsoftonline.com/{evil}/v2.0")
+        q = fakes["microsoft"].approve(r.headers["location"], code="m-login",
+                                       oid="00000000-0000-0000-aaaa-000000000001", tid=evil, iss=f"https://login.microsoftonline.com/{evil}/v2.0")
         return c.get("/me/callback", params={"code": "m-login", "state": q["state"]}, follow_redirects=False)
 
     assert attempt().status_code == 400

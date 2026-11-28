@@ -1,5 +1,5 @@
 """Resolve API tests. Data is created directly with ORM models; app includes only the resolve router."""
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from openresolve.api import resolve as resolve_api
-from openresolve.models import (AccessLog, Assurance, Identity, IdentityState, LinkMethod, Person, PersonStatus)
+from openresolve.models import AccessLog, Assurance, Identity, IdentityState, LinkMethod, Person, PersonStatus
 from openresolve.services.anomaly import scan_signals
 from openresolve.services.policy import Client, ClientRegistry, load_registry, set_registry
 from openresolve.services.quotas import SlidingWindowLimiter, set_limiter
@@ -46,8 +46,8 @@ def link(db, person, provider, external_id, assurance="A3", *, tenant=None, hand
                  tenant=tenant or {"github": "acme", "slack": "T0ACME"}[provider],
                  external_id=external_id, handle=handle, link_method=METHOD[assurance],
                  assurance=Assurance(assurance), state=state,
-                 verified_at=verified_at or datetime.now(timezone.utc),
-                 revoked_at=datetime.now(timezone.utc) if revoked else None)
+                 verified_at=verified_at or datetime.now(UTC),
+                 revoked_at=datetime.now(UTC) if revoked else None)
     db.add(i)
     db.flush()
     return i
@@ -81,8 +81,8 @@ def test_hit_long_ref(api, db):
     assert data["handle"] == "alice"
     assert data["assurance"] == "A2"  # min(source, target)
     assert data["fresh_until"].endswith("Z")
-    fresh = datetime.strptime(data["fresh_until"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    assert timedelta(minutes=14) < fresh - datetime.now(timezone.utc) <= timedelta(minutes=15)
+    fresh = datetime.strptime(data["fresh_until"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert timedelta(minutes=14) < fresh - datetime.now(UTC) <= timedelta(minutes=15)
     assert "person_id" not in data
     [row] = logs(db)
     assert (row.result, row.person_id, row.client_id, row.subject_ref) == \
@@ -100,7 +100,7 @@ def test_hit_short_ref(api, db):
 def test_picks_highest_assurance_then_most_recent(api, db):
     p = make_person(db)
     link(db, p, "github", "1", "A3")
-    old = datetime.now(timezone.utc) - timedelta(days=3)
+    old = datetime.now(UTC) - timedelta(days=3)
     link(db, p, "slack", "UOLD", "A2", verified_at=old)
     link(db, p, "slack", "UNEW", "A2", tenant="T0OTHER")
     db.commit()
@@ -268,7 +268,7 @@ def test_anomaly_signals(api, db):
     assert signals["high_miss_ratio"]["client_id"] == "ci-notifier"
     assert signals["high_miss_ratio"]["calls"] == 28
     assert signals["sequential_subjects"]["run_length"] == 25
-    assert scan_signals(db, now=datetime.now(timezone.utc) + timedelta(minutes=30)) == []
+    assert scan_signals(db, now=datetime.now(UTC) + timedelta(minutes=30)) == []
 
 
 def test_anomaly_quiet_for_normal_traffic(api, db):

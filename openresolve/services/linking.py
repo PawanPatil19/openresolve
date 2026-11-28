@@ -6,8 +6,19 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from openresolve.models import (ASSURANCE_RANK, Assurance, Conflict, Identity, IdentityState, LinkMethod, Person,
-                        PersonStatus, ProviderAccount, Suggestion, utcnow)
+from openresolve.models import (
+    ASSURANCE_RANK,
+    Assurance,
+    Conflict,
+    Identity,
+    IdentityState,
+    LinkMethod,
+    Person,
+    PersonStatus,
+    ProviderAccount,
+    Suggestion,
+    utcnow,
+)
 from openresolve.services import audit
 
 

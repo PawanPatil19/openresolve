@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,7 +31,7 @@ def scan_signals(db: Session, window_minutes: int = 10, now: datetime | None = N
     - `high_miss_ratio`: >= 20 resolve calls with more than 50% miss/denied.
     - `sequential_subjects`: >= 5 consecutive numeric external ids looked up.
     """
-    since = (now or datetime.now(timezone.utc)) - timedelta(minutes=window_minutes)
+    since = (now or datetime.now(UTC)) - timedelta(minutes=window_minutes)
     rows = db.execute(select(AccessLog.client_id, AccessLog.subject_ref, AccessLog.result)
                       .where(AccessLog.occurred_at >= since)).all()
     calls: dict[str, int] = defaultdict(int)

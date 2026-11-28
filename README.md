@@ -1,5 +1,7 @@
 # OpenResolve
 
+[![CI](https://github.com/PawanPatil19/openresolve/actions/workflows/ci.yml/badge.svg)](https://github.com/PawanPatil19/openresolve/actions/workflows/ci.yml)
+
 **Identity resolution for bots and AI agents.** It answers one question safely: *"who is this person in that tool?"*
 
 For example: CI fails for GitHub user `5000`, so which Slack user should get the DM? The answer comes from IdP-sourced people linked to their GitHub and Slack accounts on **immutable IDs**. Every link carries an **assurance level**, and the answer is served through a **purpose-scoped, quota-limited, audited** API.

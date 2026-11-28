@@ -7,3 +7,4 @@ openresolve.db
 .env.*
 *.egg-info/
 .ruff_cache/
+.mypy_cache/

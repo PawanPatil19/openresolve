@@ -1,5 +1,6 @@
 """SCIM 2.0 inbound (Users only). The IdP pushes create/update/deactivate; we never pull."""
 import hmac
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -38,7 +39,7 @@ def scim_error(status: int, detail: str, scim_type: str | None = None) -> JSONRe
 def to_resource(person: Person) -> dict:
     """Minimal SCIM User echo. Email is the IdP's own data, returned only to the IdP."""
     email = decrypt(person.pii.email_ciphertext) if person.pii is not None else None
-    res = {"schemas": [USER_SCHEMA], "id": person.person_id, "externalId": person.idp_subject,
+    res: dict[str, Any] = {"schemas": [USER_SCHEMA], "id": person.person_id, "externalId": person.idp_subject,
            "userName": email or person.idp_subject, "displayName": person.display_name,
            "active": person.status == PersonStatus.active,
            "meta": {"resourceType": "User", "location": f"/scim/v2/Users/{person.person_id}",

@@ -56,7 +56,8 @@ def test_github_paginates_maps_ids_and_saml():
     saml = [[{"samlIdentity": {"nameId": "00u1alice"}, "user": {"databaseId": 1001, "login": "alicec"}}],
             [{"samlIdentity": {"nameId": "00u-orphan"}, "user": None}]]
     seen = []
-    p = GitHubProvider("acme", "ghp_test", "https://api.github.com", client=mock_client(gh_handler(members, saml, seen)))
+    p = GitHubProvider("acme", "ghp_test", "https://api.github.com",
+                       client=mock_client(gh_handler(members, saml, seen)))
     recs = {r.external_id: r for r in p.list_accounts()}
     assert set(recs) == {"1001", "1002", "1900", "1901"}
     assert recs["1001"].handle == "alicec" and recs["1001"].saml_name_id == "00u1alice"
@@ -296,8 +297,10 @@ def test_microsoft_external_member_email_not_trusted():
         return httpx.Response(200, json={"value": [
             {"id": "o-ext", "userPrincipalName": "alice_acme.example#EXT#@partner.onmicrosoft.com",
              "mail": "alice@acme.example", "userType": "Member"},
-            {"id": "o-mem", "userPrincipalName": "bob@acme.example", "mail": "bob@acme.example", "userType": "Member"}]})
-    recs = {r.external_id: r for r in MicrosoftEntraProvider(TENANT, "cid", "sec", client=mock_client(handler)).list_accounts()}
+            {"id": "o-mem", "userPrincipalName": "bob@acme.example", "mail": "bob@acme.example",
+             "userType": "Member"}]})
+    provider = MicrosoftEntraProvider(TENANT, "cid", "sec", client=mock_client(handler))
+    recs = {r.external_id: r for r in provider.list_accounts()}
     assert recs["o-ext"].verified_email is None
     assert recs["o-mem"].verified_email == "bob@acme.example"
 

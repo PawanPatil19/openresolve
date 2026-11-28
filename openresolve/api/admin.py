@@ -9,8 +9,17 @@ from sqlalchemy.orm import Session
 
 from openresolve.config import settings
 from openresolve.db import get_db
-from openresolve.models import (AccessLog, Conflict, Identity, LinkEvent, LinkMethod, Person, PersonStatus,
-                        ProviderAccount, Suggestion)
+from openresolve.models import (
+    AccessLog,
+    Conflict,
+    Identity,
+    LinkEvent,
+    LinkMethod,
+    Person,
+    PersonStatus,
+    ProviderAccount,
+    Suggestion,
+)
 from openresolve.services import lifecycle, linking, sync
 from openresolve.services.linking import LinkError
 
@@ -133,7 +142,7 @@ def list_people(status: PersonStatus | None = None, q: str | None = None,
         stmt = stmt.where(Person.status == status)
     if q:
         stmt = stmt.where(Person.display_name.ilike(f"%{q}%"))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     people = db.scalars(stmt.order_by(Person.display_name).limit(limit).offset(offset)).all()
     counts = dict(db.execute(select(Identity.person_id, func.count()).where(Identity.revoked_at.is_(None))
                              .group_by(Identity.person_id)).all())
@@ -165,7 +174,7 @@ def admin_link(person_id: str, body: LinkIn, db: Session = Depends(get_db)):
                                        handle=body.handle, method=LinkMethod.admin_manual, actor=ADMIN_ACTOR,
                                        reason=body.reason)
     except LinkError as e:
-        raise _bad(e)
+        raise _bad(e) from e
     db.commit()
     return link_result_out(result, db)
 
@@ -217,7 +226,7 @@ def resolve_conflict(conflict_id: int, body: ResolveConflictIn, db: Session = De
     try:
         c = linking.resolve_conflict(db, conflict_id, decision=body.decision, actor=ADMIN_ACTOR, reason=body.reason)
     except LinkError as e:
-        raise _bad(e)
+        raise _bad(e) from e
     db.commit()
     return conflict_out(c, db)
 
@@ -239,7 +248,7 @@ def accept_suggestion(suggestion_id: int, body: ReasonIn, db: Session = Depends(
     try:
         result = linking.accept_suggestion(db, suggestion_id, actor=ADMIN_ACTOR, reason=body.reason or "")
     except LinkError as e:
-        raise _bad(e)
+        raise _bad(e) from e
     db.commit()
     return link_result_out(result, db)
 
@@ -260,7 +269,7 @@ def trigger_sync(provider: str | None = None, db: Session = Depends(get_db)):
     try:
         stats = sync.run_sync(db, provider)
     except ValueError as e:
-        raise _bad(e)
+        raise _bad(e) from e
     db.commit()
     return stats
 
@@ -275,7 +284,7 @@ def audit_links(person_id: str | None = None, limit: int = Query(50, ge=1, le=50
     stmt = select(LinkEvent)
     if person_id:
         stmt = stmt.where(LinkEvent.person_id == person_id)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(LinkEvent.event_id.desc()).limit(limit).offset(offset)).all()
     return _page(limit, offset, total, [event_out(e) for e in rows])
 
@@ -288,6 +297,6 @@ def audit_access(client_id: str | None = None, person_id: str | None = None,
         stmt = stmt.where(AccessLog.client_id == client_id)
     if person_id:
         stmt = stmt.where(AccessLog.person_id == person_id)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(AccessLog.id.desc()).limit(limit).offset(offset)).all()
     return _page(limit, offset, total, [access_out(a) for a in rows])
