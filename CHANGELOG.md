@@ -25,6 +25,13 @@ First alpha release.
   `python -m openresolve.tokens`. List two hashes to rotate without downtime.
 - Two clients sharing a token, or a malformed hash, is refused at load time.
 
+### GitHub Actions without stored secrets
+
+- A client can authenticate with a GitHub Actions OIDC token through an `oidc` block (issuer, audience,
+  claims). GitHub's issuer requires a numeric `repository_owner_id`.
+- A ready-to-use composite action (`uses: PawanPatil19/openresolve@<ref>`) resolves the commit author.
+  See [docs/github-action.md](docs/github-action.md).
+
 ### Emails no longer leak through resolve
 
 - **Breaking:** `handle` in `/v1/resolve` and `/v1/resolve:batch` answers is never an email address. A

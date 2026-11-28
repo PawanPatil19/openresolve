@@ -39,8 +39,10 @@ An attacker with a client's token can resolve people within that client's scope.
   `min_assurance` are not returned. Quotas cap the rate. Every call is in `access_log`. Answers have no
   email unless the client has `email: true`. The clients file stores only hashes, so a leaked file does
   not leak tokens. Two hashes can be listed to rotate without downtime.
-- **Gap:** tokens are static bearer tokens with no expiry. Workload identity (GitHub Actions or GKE OIDC)
-  is designed but not built. Nothing alerts on unusual use; you have to look at the console.
+- **In place:** GitHub Actions jobs can use their short-lived OIDC token instead of a stored secret
+  (an `oidc` block per client, bound to a numeric `repository_owner_id` and optional repo and ref).
+- **Gap:** static tokens, where still used, have no expiry. Other OIDC issuers (GKE and so on) should work
+  through the same block but have not been tried. Nothing alerts on unusual use; you have to look at the console.
 
 ### Compromised admin
 
