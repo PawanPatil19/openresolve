@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "types-PyYAML"]
+dev = ["pytest>=8", "ruff>=0.16,<0.17", "mypy>=2.3,<2.4", "types-PyYAML"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
