@@ -39,7 +39,7 @@ const BURSTS = [
   [4.0, 960, 470, 70, 'ring'], [22.0, 960, 540, 140, 'ring'], [22.5, 960, 590, 50, 'ring'],
   [37.0, 1700, 650, 90, 'confetti'], [46.0, 960, 360, 140, 'ring'], [50.0, 960, 540, 160, 'confetti'],
 ];
-const PULSE_ON = [[GROOVE, 20], [DROP, 52]]; // ranges where the background pulses on the kick
+const PULSE_ON = [[GROOVE, 20], [DROP, 45], [46, 50]]; // ranges where the background pulses on the kick
 
 // ---- easing ---------------------------------------------------------------------------------
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -385,16 +385,20 @@ const ACCOUNTS = [
 const LEVEL_COLOR = { A3: C.green, A2: C.accent, A1: C.amber };
 function personNode(cx, cy, r, k, grey = 0, pulse = 0) {
   if (k <= 0) return;
+  const live = 1 - clamp(grey);
   ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
-  if (!grey) for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 2; i++) {
     const ph = (pulse + i * 0.5) % 1;
-    alpha(1 - ph, () => { ctx.beginPath(); ctx.arc(0, 0, r + 14 + ph * 90, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(129,140,248,0.6)'; ctx.lineWidth = 3; ctx.stroke(); });
+    alpha((1 - ph) * live, () => { ctx.beginPath(); ctx.arc(0, 0, r + 14 + ph * 90, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(129,140,248,0.6)'; ctx.lineWidth = 3; ctx.stroke(); });
   }
-  ctx.save(); ctx.shadowColor = grey ? 'rgba(0,0,0,0)' : 'rgba(129,140,248,0.9)'; ctx.shadowBlur = 80;
-  const g = ctx.createLinearGradient(-r, -r, r, r);
-  g.addColorStop(0, grey ? '#334155' : '#6366f1'); g.addColorStop(1, grey ? '#1e293b' : '#a855f7');
-  dot(0, 0, r, g); ctx.restore();
-  text('AC', 0, 3, { size: r * 0.62, weight: 900, color: grey ? '#94a3b8' : '#fff', align: 'center', base: 'middle' });
+  const paint = (g0, g1, glow, a) => alpha(a, () => {
+    ctx.save(); ctx.shadowColor = glow; ctx.shadowBlur = 80;
+    const g = ctx.createLinearGradient(-r, -r, r, r); g.addColorStop(0, g0); g.addColorStop(1, g1);
+    dot(0, 0, r, g); ctx.restore();
+  });
+  paint('#334155', '#1e293b', 'rgba(0,0,0,0)', 1);
+  paint('#6366f1', '#a855f7', 'rgba(129,140,248,0.9)', live);
+  text('AC', 0, 3, { size: r * 0.62, weight: 900, color: live > 0.5 ? '#fff' : '#94a3b8', align: 'center', base: 'middle' });
   ctx.restore();
 }
 function accountCard(a, k, lit) {
@@ -582,7 +586,7 @@ function sceneTrust(t) {
         const xk = pop(t, 43.5 + i * 0.125, 0.4);
         if (xk > 0) { ctx.save(); ctx.translate(px + 125, py - 42); ctx.scale(xk, xk); ctx.shadowColor = C.red; ctx.shadowBlur = 20; dot(0, 0, 24, C.red); ctx.restore(); text('✕', px + 125, py - 40, { size: 26 * clamp(xk, 0, 1.2), weight: 900, color: '#fff', align: 'center', base: 'middle' }); }
       });
-      personNode(cx, cy, 70, clamp(g, 0, 1.2), cut > 0.3 ? 1 : 0, t * 0.8);
+      personNode(cx, cy, 70, clamp(g, 0, 1.2), cut, t * 0.8);
       const dk = pop(t, 43, 0.5);
       if (dk > 0) scaled(cx, cy - 140, dk, () => pill('IdP: Alice deprovisioned', cx, cy - 140, { size: 26, color: C.red, fill: 'rgba(248,113,113,0.12)', stroke: 'rgba(248,113,113,0.6)', glow: C.red }));
       const ek = pop(t, 44.5, 0.5);

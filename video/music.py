@@ -154,7 +154,7 @@ def bass_note(midi: int, length: float = 0.11) -> np.ndarray:
     t = tvec(length)
     f = hz(midi)
     sig = 0.7 * saw(f, t) + 0.6 * np.sin(2 * np.pi * f * t) + 0.5 * np.sign(np.sin(2 * np.pi * f * t))
-    sig = lowpass(sig, 900 + 1800 * 0.5) * env(t, 0.002, 0.09)
+    sig = lowpass(sig, 1800) * env(t, 0.002, 0.09)
     return np.tanh(sig * 1.5) * 0.42
 
 
@@ -290,7 +290,7 @@ def arrange(m: Mix) -> np.ndarray:
     m.add("fx", 2.0, riser(2.0), gain=1.2)
     snare_roll(m, sn, 2.5, 4.0)
 
-    # Builds: kick drops out, snare roll and riser, a beat of silence, then the drop.
+    # Builds: kick drops out, snare roll and riser, a short gap, then the drop.
     for start, end in ((BUILD1, DROP), (BUILD2, OUTRO)):
         m.add("fx", start, riser(end - start - 0.05), gain=1.3)
         snare_roll(m, sn, start, end - 0.25)

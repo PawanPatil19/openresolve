@@ -1,6 +1,6 @@
 # Intro video
 
-A 50-second animated intro to OpenResolve, shown on the [website](https://openresolve.vercel.app/#intro)
+An animated intro of just under a minute to OpenResolve, shown on the [website](https://openresolve.vercel.app/#intro)
 and in the repository README.
 
 | File | What it is |
@@ -28,7 +28,7 @@ Rendering takes roughly 10 to 15 minutes, mostly frame capture. Intermediate fil
 
 ## Story
 
-The cut is about 50 seconds on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s). Scene changes,
+The cut is 52 seconds on a 120 BPM grid (one beat = 0.5 s, one bar = 2 s). Scene changes,
 slams, flashes and particle bursts in `scene.html` land on hits in `music.py`; both files list the
 shared cue times.
 
