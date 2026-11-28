@@ -8,11 +8,19 @@ ROOT = Path(__file__).resolve().parent.parent
 
 @dataclass
 class Settings:
-    database_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_DATABASE_URL", f"sqlite:///{ROOT / 'openresolve.db'}"))
+    database_url: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_DATABASE_URL", f"sqlite:///{ROOT / 'openresolve.db'}")
+    )
     # Dev-only secrets. In production these come from KMS / a secret manager.
-    hmac_key: bytes = field(default_factory=lambda: os.getenv("OPENRESOLVE_HMAC_KEY", "dev-hmac-key-change-me").encode())
-    fernet_key: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_FERNET_KEY", "Y2hhbmdlLW1lLWRldi1rZXktMzItYnl0ZXMtbG9uZyE="))
-    clients_file: Path = field(default_factory=lambda: Path(os.getenv("OPENRESOLVE_CLIENTS_FILE", ROOT / "config" / "clients.yaml")))
+    hmac_key: bytes = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_HMAC_KEY", "dev-hmac-key-change-me").encode()
+    )
+    fernet_key: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_FERNET_KEY", "Y2hhbmdlLW1lLWRldi1rZXktMzItYnl0ZXMtbG9uZyE=")
+    )
+    clients_file: Path = field(
+        default_factory=lambda: Path(os.getenv("OPENRESOLVE_CLIENTS_FILE", ROOT / "config" / "clients.yaml"))
+    )
     idp_issuer: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_IDP_ISSUER", "https://idp.example.com"))
     scim_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SCIM_TOKEN", "dev-scim-token"))
     admin_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_ADMIN_TOKEN", "dev-admin-token"))
@@ -32,31 +40,54 @@ class Settings:
     oidc_subject_claim: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_OIDC_SUBJECT_CLAIM", "sub"))
     # Only for a multi-tenant Entra issuer (/common, /organizations): the tenant ids (tid) allowed to sign in.
     # Empty (default) refuses such issuers; use a tenant-specific issuer instead.
-    oidc_allowed_tenants: list[str] = field(default_factory=lambda: [t.strip() for t in os.getenv("OPENRESOLVE_OIDC_ALLOWED_TENANTS", "").split(",") if t.strip()])
+    oidc_allowed_tenants: list[str] = field(
+        default_factory=lambda: [
+            t.strip() for t in os.getenv("OPENRESOLVE_OIDC_ALLOWED_TENANTS", "").split(",") if t.strip()
+        ]
+    )
 
     # --- GitHub OAuth app for A2 self-claim --------------------------------------------------------
     github_oauth_client_id: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_OAUTH_CLIENT_ID", ""))
-    github_oauth_client_secret: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_OAUTH_CLIENT_SECRET", ""))
+    github_oauth_client_secret: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_OAUTH_CLIENT_SECRET", "")
+    )
 
     # --- Provider syncers: "mock" (fixtures) or "live" (real APIs) --------------------------------
     provider_mode: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_PROVIDER_MODE", "mock"))
-    github_api_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_API_URL", "https://api.github.com"))
+    github_api_url: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_API_URL", "https://api.github.com")
+    )
     github_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_TOKEN", ""))  # org read + SAML read
     slack_api_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_API_URL", "https://slack.com/api"))
-    slack_bot_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_BOT_TOKEN", ""))  # users:read, users:read.email
+    # users:read, users:read.email
+    slack_bot_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_BOT_TOKEN", ""))
 
     # --- Google (Workspace + Gmail) and Microsoft (Entra ID + Outlook/M365) --------------------------
     # Tenants: Workspace primary domain ("consumer" for personal Gmail); Entra tenant id (GUID).
     google_tenant: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_TENANT", "acme.com"))
-    microsoft_tenant: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_MICROSOFT_TENANT", "00000000-0000-0000-0000-00000000acme"))
+    microsoft_tenant: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_MICROSOFT_TENANT", "00000000-0000-0000-0000-00000000acme")
+    )
     google_oauth_client_id: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_OAUTH_CLIENT_ID", ""))
-    google_oauth_client_secret: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_OAUTH_CLIENT_SECRET", ""))
-    google_directory_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN", ""))  # Admin SDK, admin.directory.user.readonly
-    microsoft_client_id: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_MICROSOFT_CLIENT_ID", ""))  # used for Graph sync + OAuth link
+    google_oauth_client_secret: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_OAUTH_CLIENT_SECRET", "")
+    )
+    # Admin SDK, admin.directory.user.readonly
+    google_directory_token: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN", ""))
+    # used for Graph sync + OAuth link
+    microsoft_client_id: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_MICROSOFT_CLIENT_ID", ""))
     microsoft_client_secret: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_MICROSOFT_CLIENT_SECRET", ""))
-    graph_api_url: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GRAPH_API_URL", "https://graph.microsoft.com/v1.0"))
+    graph_api_url: str = field(
+        default_factory=lambda: os.getenv("OPENRESOLVE_GRAPH_API_URL", "https://graph.microsoft.com/v1.0")
+    )
     # Comma-separated providers to sync.
-    enabled_providers: list[str] = field(default_factory=lambda: [p.strip() for p in os.getenv("OPENRESOLVE_PROVIDERS", "github,slack,google,microsoft").split(",") if p.strip()])
+    enabled_providers: list[str] = field(
+        default_factory=lambda: [
+            p.strip()
+            for p in os.getenv("OPENRESOLVE_PROVIDERS", "github,slack,google,microsoft").split(",")
+            if p.strip()
+        ]
+    )
 
     github_tenant: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_GITHUB_ORG", "acme"))
     slack_tenant: str = field(default_factory=lambda: os.getenv("OPENRESOLVE_SLACK_TEAM", "T0ACME"))

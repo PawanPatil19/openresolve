@@ -1,35 +1,35 @@
 """Data model. Mirrors the Postgres schema in the design doc; portable to SQLite for local dev."""
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import (JSON, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text, text)
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from openresolve.db import Base
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def new_id() -> str:
     return str(uuid.uuid4())
 
 
-class PersonStatus(str, enum.Enum):
+class PersonStatus(enum.StrEnum):
     active = "active"
     suspended = "suspended"
     deprovisioned = "deprovisioned"
 
 
-class LinkMethod(str, enum.Enum):
+class LinkMethod(enum.StrEnum):
     provider_asserted = "provider_asserted"  # A3
     self_claim_oauth = "self_claim_oauth"    # A2
     admin_manual = "admin_manual"            # A1
 
 
-class Assurance(str, enum.Enum):
+class Assurance(enum.StrEnum):
     A1 = "A1"
     A2 = "A2"
     A3 = "A3"
@@ -38,7 +38,7 @@ class Assurance(str, enum.Enum):
 ASSURANCE_RANK = {"A0": 0, "A1": 1, "A2": 2, "A3": 3}
 
 
-class IdentityState(str, enum.Enum):
+class IdentityState(enum.StrEnum):
     active = "active"
     frozen = "frozen"  # conflict: excluded from resolve until an admin decides
 
@@ -158,7 +158,8 @@ class LinkEvent(Base):
     event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     identity_id: Mapped[str | None] = mapped_column(String(36))
     person_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    action: Mapped[str] = mapped_column(String(32))  # linked | revoked | conflict_frozen | unfrozen | approved | person_* ...
+    # linked | revoked | conflict_frozen | unfrozen | approved | person_* ...
+    action: Mapped[str] = mapped_column(String(32))
     actor: Mapped[str] = mapped_column(String(128))  # system:scim | system:sync | user:<id> | admin:<name>
     reason: Mapped[str | None] = mapped_column(Text)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

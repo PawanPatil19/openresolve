@@ -83,7 +83,8 @@ class GitHubProvider:
         return org
 
     def _paginate(self, query: str, connection: Callable[[dict], dict | None]) -> list[dict]:
-        nodes, cursor = [], None
+        nodes: list[dict] = []
+        cursor: str | None = None
         for _ in range(MAX_PAGES):
             conn = connection(self._query(query, cursor))
             if conn is None:

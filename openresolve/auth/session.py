@@ -138,8 +138,8 @@ def require_person(request: Request, db: Session = Depends(get_db)) -> Person:
     person = db.get(Person, sess["pid"])
     if person is None or person.status != PersonStatus.active:
         # Suspended / deprovisioned since login: the session dies with the account.
-        raise HTTPException(status_code=403, detail="account not active",
-                            headers={"Set-Cookie": f"{SESSION_COOKIE}=; Max-Age=0; Path={COOKIE_PATH}; HttpOnly; SameSite=lax"})
+        clear = f"{SESSION_COOKIE}=; Max-Age=0; Path={COOKIE_PATH}; HttpOnly; SameSite=lax"
+        raise HTTPException(status_code=403, detail="account not active", headers={"Set-Cookie": clear})
     request.state.person_session = sess
     return person
 

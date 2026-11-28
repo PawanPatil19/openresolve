@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -77,7 +77,7 @@ def _rank(identity: Identity) -> int:
 def _ts(dt: datetime | None) -> float:
     if dt is None:
         return 0.0
-    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
 
 
 def _usable(identity: Identity | None) -> bool:
@@ -89,7 +89,7 @@ def _lookup(db: Session, src: SubjectRef, to_provider: str, floor: str) -> tuple
         Identity.provider == src.provider, Identity.tenant == src.tenant,
         Identity.external_id == src.external_id, Identity.revoked_at.is_(None),
     )).first()
-    if not _usable(source) or source.person.status != PersonStatus.active:
+    if source is None or not _usable(source) or source.person.status != PersonStatus.active:
         return None
     candidates = [i for i in source.person.identities
                   if i.provider == to_provider and _usable(i) and i is not source]
@@ -120,8 +120,8 @@ def resolve(db: Session, client: Client, *, from_ref: str, to_provider: str, pur
     source, target = found
     audit.record_access(db, client_id=client.id, purpose=purpose, subject_ref=subject,
                         result="hit", person_id=source.person_id)
-    now = now or datetime.now(timezone.utc)
-    fresh = (now + timedelta(seconds=settings.resolve_ttl_seconds)).astimezone(timezone.utc)
+    now = now or datetime.now(UTC)
+    fresh = (now + timedelta(seconds=settings.resolve_ttl_seconds)).astimezone(UTC)
     return ResolveResult(
         ref=f"{target.provider}:{target.tenant}:{target.external_id}",
         handle=target.handle,

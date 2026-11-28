@@ -130,8 +130,8 @@ def _default_providers() -> dict[str, Provider]:
             raise ConfigError(f"OPENRESOLVE_PROVIDERS: unknown provider {name!r} (known: {', '.join(PROVIDER_NAMES)})")
         mode = provider_mode(name)
         if mode not in MODES:
-            raise ConfigError(f"OPENRESOLVE_PROVIDER_MODE_{name.upper()} / OPENRESOLVE_PROVIDER_MODE: unknown mode {mode!r} "
-                              "(use 'mock' or 'live')")
+            raise ConfigError(f"OPENRESOLVE_PROVIDER_MODE_{name.upper()} / OPENRESOLVE_PROVIDER_MODE: "
+                              f"unknown mode {mode!r} (use 'mock' or 'live')")
         out[name] = _FACTORIES[mode](name)
     return out
 

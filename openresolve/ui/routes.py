@@ -12,11 +12,13 @@ import hmac
 import json
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -25,8 +27,19 @@ from sqlalchemy.orm import Session, selectinload
 
 from openresolve.config import settings
 from openresolve.db import get_db
-from openresolve.models import (ASSURANCE_RANK, AccessLog, Conflict, Identity, IdentityState, LinkEvent, LinkMethod,
-                        Person, PersonStatus, ProviderAccount, Suggestion)
+from openresolve.models import (
+    ASSURANCE_RANK,
+    AccessLog,
+    Conflict,
+    Identity,
+    IdentityState,
+    LinkEvent,
+    LinkMethod,
+    Person,
+    PersonStatus,
+    ProviderAccount,
+    Suggestion,
+)
 
 HERE = Path(__file__).resolve().parent
 ACTOR = "admin:console"
@@ -115,7 +128,7 @@ def _fmt_dt(value: datetime | None) -> str:
     if value is None:
         return "—"
     if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc)
+        value = value.astimezone(UTC)
     return value.strftime("%Y-%m-%d %H:%M")
 
 
@@ -123,8 +136,8 @@ def _ago(value: datetime | None) -> str:
     if value is None:
         return ""
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    s = int((datetime.now(timezone.utc) - value).total_seconds())
+        value = value.replace(tzinfo=UTC)
+    s = int((datetime.now(UTC) - value).total_seconds())
     if s < 60:
         return "just now"
     for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
@@ -208,7 +221,7 @@ def _link_error_cls():
         return type("LinkErrorPlaceholder", (Exception,), {})
 
 
-def mutate(db: Session, fn, *, back: str, ok: str):
+def mutate(db: Session, fn: Callable[[], Any], *, back: str, ok: str | Callable[[Any], str]):
     """Run a service call; commit on success, rollback + flash on expected errors."""
     link_error = _link_error_cls()
     try:
@@ -329,7 +342,8 @@ def _scan_signals(db: Session):
         message = d.pop("message", None)
         if message is None:
             if kind == "high_miss_ratio" and {"calls", "misses"} <= d.keys():
-                message = f"{d['misses']} of {d['calls']} calls missed or denied ({round(100 * float(d.get('ratio', 0)))}%)"
+                pct = round(100 * float(d.get("ratio", 0)))
+                message = f"{d['misses']} of {d['calls']} calls missed or denied ({pct}%)"
             elif kind == "sequential_subjects" and "run_length" in d:
                 message = f"{d['run_length']} consecutive numeric IDs looked up in {d.get('calls', '?')} calls"
             else:
@@ -351,7 +365,7 @@ def overview(request: Request, db: Session = Depends(get_db), _: dict = Depends(
                 Identity.revoked_at.is_(None), Identity.state == IdentityState.active,
                 Identity.assurance.in_(["A2", "A3"]))) or 0
         linked[provider] = {"n": n, "pct": round(100 * n / active_people) if active_people else 0}
-    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    since = datetime.now(UTC) - timedelta(hours=24)
     resolves = {"hit": 0, "miss": 0, "denied": 0, "throttled": 0}
     for result, n in db.execute(select(AccessLog.result, func.count()).where(AccessLog.occurred_at >= since)
                                 .group_by(AccessLog.result)):
@@ -364,7 +378,9 @@ def overview(request: Request, db: Session = Depends(get_db), _: dict = Depends(
         "suggestions": db.scalar(select(func.count()).select_from(Suggestion).where(Suggestion.status == "open")) or 0,
         "resolves": resolves,
     }
-    recent = db.scalars(select(LinkEvent).order_by(LinkEvent.occurred_at.desc(), LinkEvent.event_id.desc()).limit(8)).all()
+    recent = db.scalars(
+        select(LinkEvent).order_by(LinkEvent.occurred_at.desc(), LinkEvent.event_id.desc()).limit(8)
+    ).all()
     return render(request, db, "overview.html", {
         "stats": stats, "signals": _scan_signals(db), "recent": recent,
         "people": _people_by_id(db, [e.person_id for e in recent]),
@@ -558,7 +574,8 @@ def accept(suggestion_id: int, reason: str = Form(""), csrf: str = Form(""),
         return accept_suggestion(db, suggestion_id, actor=ACTOR, reason=reason.strip())
 
     return mutate(db, call, back=back,
-                  ok=lambda r: _result_msg(r, "Suggestion accepted as an A1 admin link. The person will be notified."))[0]
+                  ok=lambda r: _result_msg(r, "Suggestion accepted as an A1 admin link. "
+                                              "The person will be notified."))[0]
 
 
 @router.post("/suggestions/{suggestion_id}/dismiss")

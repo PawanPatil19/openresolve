@@ -18,9 +18,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from openresolve.auth import oidc
-from openresolve.auth.session import (COOKIE_PATH, FLASH_COOKIE, FLOW_TTL, check_csrf, clear_session, csrf_token,
-                              current_session, issue_session, pop_flash, require_person, safe_next,
-                              secure_cookie, set_flash, sign, unsign, used_flows)
+from openresolve.auth.session import (
+    COOKIE_PATH,
+    FLASH_COOKIE,
+    FLOW_TTL,
+    check_csrf,
+    clear_session,
+    csrf_token,
+    current_session,
+    issue_session,
+    pop_flash,
+    require_person,
+    safe_next,
+    secure_cookie,
+    set_flash,
+    sign,
+    unsign,
+    used_flows,
+)
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import AccessLog, Identity, LinkEvent, LinkMethod, Person, PersonStatus
@@ -97,8 +112,8 @@ def login(request: Request, next: str = "/me", db: Session = Depends(get_db), ht
     if mode == "dev":
         people = db.scalars(select(Person).where(Person.status == PersonStatus.active)
                             .order_by(Person.display_name, Person.person_id)).all()
-        return render(request, "me/login_dev.html", {
-            "people": people, "next": safe_next(next), "token": sign("dev-login", {"n": secrets.token_urlsafe(8)}, FLOW_TTL)})
+        token = sign("dev-login", {"n": secrets.token_urlsafe(8)}, FLOW_TTL)
+        return render(request, "me/login_dev.html", {"people": people, "next": safe_next(next), "token": token})
     if not settings.oidc_client_id:
         return message(request, "SSO not configured", "OPENRESOLVE_OIDC_CLIENT_ID is not set.", 503)
     verifier, challenge = oidc.pkce_pair()
@@ -106,7 +121,8 @@ def login(request: Request, next: str = "/me", db: Session = Depends(get_db), ht
     try:
         url = login_provider(http).authorization_url(state=state, nonce=nonce, code_challenge=challenge)
     except oidc.OIDCError:
-        return message(request, "Sign-in unavailable", "The identity provider could not be reached. Try again later.", 502)
+        return message(request, "Sign-in unavailable",
+                       "The identity provider could not be reached. Try again later.", 502)
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(LOGIN_FLOW_COOKIE, sign("login", {"s": state, "n": nonce, "v": verifier, "next": safe_next(next)},
                                             FLOW_TTL),

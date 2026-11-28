@@ -49,7 +49,7 @@ def upsert_person_from_scim(db: Session, scim_user: dict, *, actor: str = "syste
     person = person or find_by_subject(db, subject)
     given, family = _names(scim_user)
     created = person is None
-    if created:
+    if person is None:
         person = Person(idp_issuer=settings.idp_issuer, idp_subject=subject, status=PersonStatus.active)
         db.add(person)
     else:

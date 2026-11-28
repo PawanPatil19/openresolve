@@ -89,7 +89,7 @@ def _upsert_account(db: Session, rec: ProviderAccountRecord) -> tuple[ProviderAc
         ProviderAccount.provider == rec.provider, ProviderAccount.tenant == rec.tenant,
         ProviderAccount.external_id == rec.external_id)).first()
     created = acct is None
-    if created:
+    if acct is None:
         acct = ProviderAccount(provider=rec.provider, tenant=rec.tenant, external_id=rec.external_id)
         db.add(acct)
     acct.handle = rec.handle

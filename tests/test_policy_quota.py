@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from openresolve.services.policy import (Client, ClientRegistry, get_registry, load_registry, set_registry)
+from openresolve.services.policy import Client, ClientRegistry, get_registry, load_registry, set_registry
 from openresolve.services.quotas import SlidingWindowLimiter
 from openresolve.services.resolver import effective_floor, parse_ref
 

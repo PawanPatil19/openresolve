@@ -43,7 +43,8 @@ def test_people_list_filter_and_detail(client, db):
                         person_id=a.person_id)
     db.commit()
     assert client.get("/admin/api/people", headers=ADMIN).json()["total"] == 2
-    assert [p["display_name"] for p in client.get("/admin/api/people?q=ali", headers=ADMIN).json()["items"]] == ["Alice C."]
+    items = client.get("/admin/api/people?q=ali", headers=ADMIN).json()["items"]
+    assert [p["display_name"] for p in items] == ["Alice C."]
     sus = client.get("/admin/api/people?status=suspended", headers=ADMIN).json()["items"]
     assert [p["person_id"] for p in sus] == [b.person_id]
     detail = client.get(f"/admin/api/people/{a.person_id}", headers=ADMIN).json()
