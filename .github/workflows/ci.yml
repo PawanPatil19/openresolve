@@ -73,11 +73,90 @@ jobs:
           pip install "${wheel}[server]"
       - run: scripts/smoke_installed.sh
 
+  # Run the GitHub Action in this repo (action.yml) against a seeded dev server started in the job.
+  # GitHub's OIDC tokens cannot target localhost, so this uses the demo client's static dev token.
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[server]"
+      - name: Start a seeded dev server
+        env:
+          OPENRESOLVE_DEV_MODE: "1"
+        run: |
+          python -m openresolve.seed > /dev/null
+          nohup uvicorn openresolve.main:app --port 8765 > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 50); do curl -sf localhost:8765/healthz > /dev/null && exit 0; sleep 0.2; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - id: hit
+        uses: ./
+        with:
+          url: http://localhost:8765
+          to: slack
+          purpose: ci-failure-notification
+          from: github:1001
+          token: dev-ci-notifier-token
+      - id: miss
+        uses: ./
+        with:
+          url: http://localhost:8765
+          to: slack
+          purpose: ci-failure-notification
+          from: github:999999
+          token: dev-ci-notifier-token
+      - id: miss-fails
+        uses: ./
+        continue-on-error: true
+        with:
+          url: http://localhost:8765
+          to: slack
+          purpose: ci-failure-notification
+          from: github:999999
+          token: dev-ci-notifier-token
+          fail-on-miss: true
+      - id: bad-token
+        uses: ./
+        continue-on-error: true
+        with:
+          url: http://localhost:8765
+          to: slack
+          purpose: ci-failure-notification
+          from: github:1001
+          token: not-a-real-token
+      - name: Check the outputs
+        env:
+          FOUND: ${{ steps.hit.outputs.found }}
+          EXTERNAL_ID: ${{ steps.hit.outputs.external-id }}
+          REF: ${{ steps.hit.outputs.ref }}
+          HANDLE: ${{ steps.hit.outputs.handle }}
+          MISS_FOUND: ${{ steps.miss.outputs.found }}
+          MISS_FAILS: ${{ steps.miss-fails.outcome }}
+          BAD_TOKEN: ${{ steps.bad-token.outcome }}
+          BAD_TOKEN_FOUND: ${{ steps.bad-token.outputs.found }}
+        run: |
+          set -x
+          test "$FOUND" = true
+          test "$EXTERNAL_ID" = U0ALICE
+          test "$REF" = slack:T0ACME:U0ALICE
+          test "$HANDLE" = alice
+          test "$MISS_FOUND" = false
+          test "$MISS_FAILS" = failure
+          test "$BAD_TOKEN" = failure
+          test "$BAD_TOKEN_FOUND" = false
+      - if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
+
   # Single stable check for branch protection. It runs even when a dependency fails, because a
   # skipped required check counts as passing on GitHub; it is green only if every job succeeded.
   ci-ok:
     if: always()
-    needs: [lint, typecheck, test, package]
+    needs: [lint, typecheck, test, package, action]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

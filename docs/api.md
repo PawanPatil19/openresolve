@@ -40,14 +40,48 @@ Authorization: Bearer <token>
 A missing, malformed or unknown token gets `401 {"detail":"unauthorized"}` with
 `WWW-Authenticate: Bearer`.
 
-In this release each client has a static token. The clients file stores only its SHA-256 hash
-(`token_sha256`), so the file can live in Git. Make a token and its hash with `python -m openresolve.tokens`,
-and list two hashes while you rotate. A plain-text `dev_token` is accepted only with `OPENRESOLVE_DEV_MODE=1`
-(the demo registry uses them). Workload identity (verifying a GitHub Actions or
-GKE OIDC token and mapping its claims to a client) is designed behind the `Authenticator` seam in
-`openresolve/services/policy.py` but not built yet.
+A client signs in in one of two ways. It can have both.
 
-A client entry looks like this:
+**Workload OIDC token** (for CI jobs, such as GitHub Actions). The bearer is the job's OIDC token, a JWT.
+The client's `oidc` block says which tokens are its own:
+
+```yaml
+clients:
+  - id: ci-notifier
+    oidc:
+      issuer: https://token.actions.githubusercontent.com
+      audience: https://openresolve.example.com   # required; unique to this deployment
+      claims:                          # all must match; each value is an fnmatch-style glob
+        repository_owner_id: "123456789"          # gh api orgs/<org> --jq .id
+        repository: "acme/*"
+        ref: refs/heads/main
+```
+
+The server checks the token's signature against the issuer's keys (from
+`{issuer}/.well-known/openid-configuration` and its JWKS; RS256 or ES256 only). It also checks `iss`
+exactly, and `aud`, `exp`, `nbf` and `iat` with 60 seconds of leeway. The token must match exactly one
+client; none or several gets `401`. When the file loads, the issuer must be `https`, the audience must not be
+empty, and at least one claim is required. For GitHub's issuer, an exact numeric `repository_owner_id` is
+required, so other GitHub repositories cannot match. Find it with `gh api orgs/<org> --jq .id` (or
+`gh api users/<user> --jq .id`). The owner login (`repository_owner`) is not enough on its own: an org can be
+renamed and its old name registered by someone else. You can still list it as an extra claim.
+
+Claim values are globs: `*`, `?` and `[...]` are wildcards. To match one of those characters literally, put it
+in brackets: `[*]`, `[?]`, `[[]`.
+
+Use an audience that is unique to the deployment, such as the server's URL. Then a token made for one
+OpenResolve server does not work at another. The GitHub Action asks for the `url` input as the audience by
+default. Other issuers (GKE, other CI systems) work the same way if they publish discovery and JWKS. The
+[GitHub Action](github-action.md) requests the token for you.
+
+**Static token.** The clients file stores only its SHA-256 hash (`token_sha256`), so the file can live in Git.
+Make a token and its hash with `python -m openresolve.tokens`, and list two hashes while you rotate. A
+plain-text `dev_token` is accepted only with `OPENRESOLVE_DEV_MODE=1` (the demo registry uses them).
+
+A bearer that looks like a JWT is checked as an OIDC token first. If it is not a JWT, or no `oidc` block
+accepts it, it is checked against the static tokens.
+
+A client entry with a static token looks like this:
 
 ```yaml
 clients:
@@ -238,7 +272,7 @@ How to consume it:
 
 | Status | Body | When |
 |---|---|---|
-| `401` | `{"detail":"unauthorized"}` | Missing or unknown bearer token. Header `WWW-Authenticate: Bearer` |
+| `401` | `{"detail":"unauthorized"}` | Missing or unknown bearer token, or an OIDC token that fails a check or does not match exactly one client. Header `WWW-Authenticate: Bearer` |
 | `404` | `{"detail":"not_found"}` | Any reason a call yields no answer, including "not permitted" (below) |
 | `422` | `{"detail":[{"loc":[...],"msg":"...","type":"..."}]}` | Malformed ref, unknown `min_assurance`, empty or oversized batch, out-of-range query param |
 | `429` | `{"detail":"rate_limited"}` | Quota exhausted. Header `Retry-After: <seconds>` |

@@ -22,8 +22,10 @@ NOT_FOUND = {"detail": "not_found"}
 bearer = HTTPBearer(
     auto_error=False,
     scheme_name="bearerAuth",
-    description="Per-client bearer token registered in the server's clients file (`OPENRESOLVE_CLIENTS_FILE`). "
-                "Send `Authorization: Bearer <token>`.",
+    description="A client's credential, sent as `Authorization: Bearer <token>`: either a workload OIDC token "
+                "(for example a GitHub Actions OIDC token) that matches the client's `oidc` block, or a static "
+                "token whose hash is in the client's `token_sha256`. Clients are registered in the server's "
+                "clients file (`OPENRESOLVE_CLIENTS_FILE`).",
 )
 
 

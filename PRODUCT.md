@@ -100,14 +100,14 @@ Changes from the v0.1 design doc are marked.
 - **Public OpenAPI spec** *(added in v0.4)*: only `/v1`, committed at `docs/openapi.json` and checked in CI; REST reference in `docs/api.md`
 - **Admin web UI** *(moved in from v2: needed to operate queues and to demo the product)*: people, identities with assurance, unmapped and conflict queues, audit log
 - **"Who resolved me" per person** *(moved in from v2: cheap and a strong trust story)*
-- Example consumer: CI notifier script + GitHub Action snippet
+- Example consumer: CI notifier script
+- **GitHub Action** (`action.yml`, `uses: PawanPatil19/openresolve@<ref>`) and **workload OIDC client auth**: a job signs in with its GitHub Actions OIDC token, matched to a client by an `oidc` block (issuer, audience, claims). Static hashed tokens still work
 
 ### Out (next)
-- Real OIDC workload-token verification (dev uses static bearer tokens per client behind the same interface)
 - Push delivery of events (webhooks or Pub/Sub) and event retention
 - SDKs or generated clients for other languages (TypeScript and Go first), from the committed OpenAPI spec
 - OPA/Cedar (MVP uses an in-process YAML policy with the same shape)
-- Jira / PagerDuty / GitLab providers, Backstage plugin, GitHub Action
+- Jira / PagerDuty / GitLab providers, Backstage plugin
 - Dual approval, multi-tenant SaaS
 
 ## 7. Success metrics (unchanged, plus product signals)

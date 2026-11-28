@@ -28,6 +28,7 @@
         <li><a href="#quickstart">Quickstart</a></li>
         <li><a href="#concepts">Concepts</a></li>
         <li><a href="#sdk">Python SDK</a></li>
+        <li><a href="#github-action">GitHub Action</a></li>
       </ul>
       <h4>API</h4>
       <ul>
@@ -124,6 +125,27 @@ client.close()                                               <span class="c"># o
       </ul>
       <p>The full reference, with every argument, <code>AsyncClient</code> and the data types, is in <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/python-sdk.md">docs/python-sdk.md</a>.</p>
 
+      <h2 id="github-action">GitHub Action</h2>
+      <p>The repo is also a GitHub Action, <code>OpenResolve resolve</code>. It asks your server who a GitHub user is in another tool. The job signs in with its GitHub Actions OIDC token, so there is no OpenResolve secret to store.</p>
+<pre>permissions:
+  id-token: write                 <span class="c"># lets the job request an OIDC token</span>
+
+steps:
+  - id: who
+    uses: PawanPatil19/openresolve@main   <span class="c"># pin a tag or commit sha</span>
+    with:
+      url: https://openresolve.internal
+      to: slack
+      purpose: ci-failure-notification
+      <span class="c"># from defaults to github:${{ github.actor_id }}</span></pre>
+      <ul>
+        <li><strong>Outputs</strong>: <code>found</code> (<code>true</code> or <code>false</code>), <code>ref</code>, <code>external-id</code>, <code>handle</code> and <code>assurance</code>.</li>
+        <li><strong>Misses</strong>: a <code>404</code> sets <code>found=false</code> and the step passes, unless <code>fail-on-miss: true</code>. A <code>401</code>, <code>429</code> or server error fails the step.</li>
+        <li><strong>Static token</strong>: pass <code>token</code> to use a static client token instead of OIDC.</li>
+        <li>The server side needs an <code>oidc</code> block on the client. See <a href="#clients">Clients and policy</a>.</li>
+      </ul>
+      <p>Inputs, the server setup and a full example that DMs the commit author on Slack are in <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/github-action.md">docs/github-action.md</a>.</p>
+
       <h2 id="resolve">Resolve</h2>
       <p>The REST reference below is for calling OpenResolve from any language. The full spec is <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/api.md">docs/api.md</a>, with an OpenAPI file at <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/openapi.json">docs/openapi.json</a>.</p>
       <p><code>POST /v1/resolve</code> resolves one subject to the same person's identity in another provider.</p>
@@ -199,7 +221,19 @@ client.close()                                               <span class="c"># o
 
       <h2 id="clients">Clients and policy</h2>
       <p>Every caller is a registered client in the clients file named by <code>OPENRESOLVE_CLIENTS_FILE</code>. Without it the server uses the bundled demo file, <code>openresolve/demo/clients.yaml</code>. Keep your own file in Git and change it through review.</p>
-      <p>The file holds only a SHA-256 hash of each client's token. <code>python -m openresolve.tokens</code> prints a new token for the caller and the <code>token_sha256</code> line for the file. Plain-text <code>dev_token</code> entries, used by the demo registry, work only with <code>OPENRESOLVE_DEV_MODE=1</code>.</p>
+      <p>A client signs in with a workload OIDC token or a static token. It can have both.</p>
+      <p><strong>Workload OIDC.</strong> A CI job, such as a GitHub Actions job, sends its OIDC token. The client's <code>oidc</code> block says which tokens are its own. Every claim listed must match. Each value is an <code>fnmatch</code> glob; write <code>[*]</code>, <code>[?]</code> or <code>[[]</code> to match those characters literally.</p>
+<pre>clients:
+  - id: ci-notifier
+    oidc:
+      issuer: https://token.actions.githubusercontent.com
+      audience: https://openresolve.internal   <span class="c"># unique to this server</span>
+      claims:
+        repository_owner_id: "123456789"        <span class="c"># required for GitHub</span>
+        repository: "acme/*"
+        ref: refs/heads/main</pre>
+      <p>The server checks the signature against the issuer's published keys (RS256 or ES256), and checks <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code> and <code>iat</code>. The token must match exactly one client; otherwise the call gets <code>401</code>. The file is refused at load if the issuer is not <code>https</code>, the audience is empty or no claim is listed. For GitHub's issuer, the exact numeric <code>repository_owner_id</code> is required (find it with <code>gh api orgs/&lt;org&gt; --jq .id</code>); the owner login alone is not enough, because an org can be renamed and its old name taken. Use an audience unique to the server, such as its URL: the GitHub Action uses its <code>url</code> input by default. Other issuers, such as GKE, work the same way if they publish discovery and JWKS.</p>
+      <p><strong>Static token.</strong> The file holds only a SHA-256 hash of each client's token. <code>python -m openresolve.tokens</code> prints a new token for the caller and the <code>token_sha256</code> line for the file. Plain-text <code>dev_token</code> entries, used by the demo registry, work only with <code>OPENRESOLVE_DEV_MODE=1</code>.</p>
 <pre>clients:
   - id: ci-notifier
     token_sha256: 9d118d50...74cf49      <span class="c"># hash only; a list of two to rotate</span>
@@ -286,7 +320,7 @@ client.close()                                               <span class="c"># o
       <h2 id="status">Status and gaps</h2>
       <p>OpenResolve is an early MVP. The main gaps before production use:</p>
       <ul>
-        <li>Resolve clients use static bearer tokens, stored as hashes. Workload OIDC (GitHub Actions, GKE) is designed but not built.</li>
+        <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
         <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>

@@ -120,9 +120,10 @@ if person:
       <div class="wrap two">
         <div>
           <h2>One question, from any code</h2>
-          <p class="section-lead tight">Use the Python SDK or call the REST API from any language: CI jobs, chat bots, on-call tools, internal services and scripts.</p>
+          <p class="section-lead tight">Use the Python SDK, the GitHub Action, or call the REST API from any language: CI jobs, chat bots, on-call tools, internal services and scripts.</p>
           <ul class="check">
             <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in a clients file you keep in Git.</li>
+            <li><strong>No secrets in CI.</strong> A GitHub Actions job signs in with its OIDC token. The clients file says which repositories and branches count as which client.</li>
             <li><strong>Quotas per client.</strong> Over-limit requests get <code>429</code> with <code>Retry-After</code>.</li>
             <li><strong>Caching that stays correct.</strong> Every answer carries <code>fresh_until</code>, and the <code>/v1/events</code> feed tells your code when to drop a cached answer early.</li>
             <li><strong>Batteries in the SDK.</strong> Typed sync and async clients with retries, backoff, an LRU cache and revocation sync. Its only dependency is <code>httpx</code>.</li>
@@ -132,6 +133,7 @@ if person:
           <div class="tabs" role="tablist">
             <button class="tab" role="tab" aria-selected="true" aria-controls="p-py" id="t-py">Python SDK</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="p-batch" id="t-batch">Batch</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="p-gha" id="t-gha">GitHub Action</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="p-curl" id="t-curl">curl</button>
           </div>
 <pre class="panel" id="p-py" role="tabpanel" aria-labelledby="t-py">import os
@@ -156,6 +158,21 @@ results = client.resolve_many(
 <span class="c"># With events: true for this client, poll every 30-60s</span>
 <span class="c"># to evict revoked answers from the cache</span>
 client.sync_revocations()</pre>
+<pre class="panel" id="p-gha" role="tabpanel" aria-labelledby="t-gha" hidden><span class="c"># No stored secret: the job's OIDC token signs in</span>
+permissions:
+  id-token: write
+
+steps:
+  - id: who
+    if: failure()
+    uses: PawanPatil19/openresolve@main
+    with:
+      url: https://openresolve.internal
+      to: slack
+      purpose: ci-failure-notification
+
+<span class="c"># steps.who.outputs.found        "true"</span>
+<span class="c"># steps.who.outputs.external-id  "U0ALICE"</span></pre>
 <pre class="panel" id="p-curl" role="tabpanel" aria-labelledby="t-curl" hidden>curl -s $OPENRESOLVE_URL/v1/resolve \
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
   -H "Content-Type: application/json" \
