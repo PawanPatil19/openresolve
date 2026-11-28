@@ -26,6 +26,7 @@ from openresolve.auth.session import (
     clear_session,
     csrf_token,
     current_session,
+    end_session,
     issue_session,
     pop_flash,
     require_person,
@@ -34,11 +35,11 @@ from openresolve.auth.session import (
     set_flash,
     sign,
     unsign,
-    used_flows,
 )
 from openresolve.config import settings
 from openresolve.db import get_db
 from openresolve.models import AccessLog, Identity, LinkEvent, LinkMethod, Person, PersonStatus
+from openresolve.services.shared_state import consume_flow
 from openresolve.ui.routes import _harden, templates
 
 router = APIRouter(prefix="/me", include_in_schema=False)
@@ -92,9 +93,9 @@ def login_provider(http) -> oidc.OIDCProvider:
                        allowed_tenants=tuple(settings.oidc_allowed_tenants))
 
 
-def _start_session(request: Request, person: Person, nxt: str) -> RedirectResponse:
+def _start_session(request: Request, db: Session, person: Person, nxt: str) -> RedirectResponse:
     resp = go(safe_next(nxt))
-    issue_session(resp, request, person.person_id)
+    issue_session(resp, request, db, person.person_id)
     resp.delete_cookie(LOGIN_FLOW_COOKIE, path=COOKIE_PATH)
     return resp
 
@@ -107,7 +108,7 @@ def login(request: Request, next: str = "/me", db: Session = Depends(get_db), ht
         return message(request, "SSO not configured",
                        "Single sign-on is not configured for this directory. Ask your administrator to set "
                        "OPENRESOLVE_OIDC_ISSUER.", 503)
-    if current_session(request):
+    if current_session(request, db):
         return go(safe_next(next))
     if mode == "dev":
         people = db.scalars(select(Person).where(Person.status == PersonStatus.active)
@@ -123,6 +124,7 @@ def login(request: Request, next: str = "/me", db: Session = Depends(get_db), ht
     except oidc.OIDCError:
         return message(request, "Sign-in unavailable",
                        "The identity provider could not be reached. Try again later.", 502)
+    # No database write here: the state lives in the signed flow cookie until the callback uses it.
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(LOGIN_FLOW_COOKIE, sign("login", {"s": state, "n": nonce, "v": verifier, "next": safe_next(next)},
                                             FLOW_TTL),
@@ -141,7 +143,7 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "",
         return message(request, "Sign-in cancelled", "The identity provider did not sign you in.", 400,
                        action=("/me/login", "Try again"))
     if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
-            or not used_flows.consume("login:" + state, flow["exp"])):
+            or not consume_flow(db, "login", state, flow["exp"])):
         return message(request, "Sign-in expired", "This sign-in link is invalid, expired or was already used.", 400,
                        action=("/me/login", "Sign in again"))
     if not code:
@@ -160,7 +162,7 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "",
                                              Person.idp_subject == subject)).first()
     if person is None or person.status != PersonStatus.active:
         return not_active(request)
-    return _start_session(request, person, flow.get("next", "/me"))
+    return _start_session(request, db, person, flow.get("next", "/me"))
 
 
 @router.post("/dev-login")
@@ -174,14 +176,15 @@ def dev_login(request: Request, person_id: str = Form(""), token: str = Form("")
     person = db.get(Person, person_id) if person_id else None
     if person is None or person.status != PersonStatus.active:
         return not_active(request)
-    return _start_session(request, person, next)
+    return _start_session(request, db, person, next)
 
 
 @router.post("/logout")
-def logout(request: Request, csrf: str = Form("")):
-    sess = current_session(request)
+def logout(request: Request, csrf: str = Form(""), db: Session = Depends(get_db)):
+    sess = current_session(request, db)
     if sess is not None:
         check_csrf(sess, csrf)
+        end_session(db, sess)
     resp = message(request, "Signed out", "You are signed out of the identity directory.", 200,
                    action=("/me/login", "Sign in again"))
     clear_session(resp)

@@ -326,7 +326,7 @@ steps:
           <tr><td><code>OPENRESOLVE_BASE_URL</code></td><td>Public URL, used for OAuth redirects.</td></tr>
         </tbody>
       </table></div>
-      <p>Run a single replica for now: OAuth states, quotas and sessions are held in memory.</p>
+      <p>You can run more than one replica against one Postgres database. Login and link states, sessions, quota counters and failed admin logins are stored in tables (<code>used_flow</code>, <code>web_session</code>, <code>quota_window</code>, <code>auth_failure</code>). A state can be used once, on any replica. Opening a login page writes nothing to the database. Logout revokes the session on every replica. The app creates these tables on startup and prunes expired rows as it writes. Start one sync at a time, because syncs are not coordinated across replicas.</p>
 
       <h2 id="security">Security model</h2>
       <ul>
@@ -336,7 +336,8 @@ steps:
         <li>Emails are stored only as a keyed HMAC for matching and as encrypted ciphertext.</li>
         <li>Resolve answers never put an email in <code>handle</code>. Only clients with <code>email: true</code> get an <code>email</code> field. The access log and change feed hold refs only.</li>
         <li>Every lookup is written to <code>access_log</code> with client, purpose and result, and every link change to <code>link_event</code>.</li>
-        <li>The OAuth link <code>state</code> is signed, single-use, expires after 10 minutes and is bound to the signed-in person.</li>
+        <li>The OAuth link <code>state</code> is signed, single-use on every replica, expires after 10 minutes and is bound to the signed-in person.</li>
+        <li>Sessions are stored server-side. The cookie holds only a signed session id, and logout revokes it.</li>
       </ul>
       <p>The <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/threat-model.md">threat model</a> lists the assets, the main threats and which ones still have gaps. To report a vulnerability, follow <a href="https://github.com/PawanPatil19/openresolve/blob/main/SECURITY.md">SECURITY.md</a>: use GitHub's private "Report a vulnerability" form, not a public issue.</p>
 
@@ -344,8 +345,9 @@ steps:
       <p>OpenResolve is alpha software (version <code>0.1.0a1</code>), an early MVP. Expect breaking changes. The main gaps before production use:</p>
       <ul>
         <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
-        <li>In-memory states, quotas and sessions limit it to one replica.</li>
-        <li>Admin group membership in the IdP is checked only at sign-in. Someone removed from the group keeps access until the 8-hour session ends. There is no dual approval for manual links.</li>
+        <li>Quotas use a sliding-window estimate over per-minute counters. It assumes calls were spread evenly over the previous minute.</li>
+        <li>There are no schema migrations yet. New tables are created on startup; changes to existing tables need a manual step.</li>
+        <li>Admin group membership in the IdP is checked only at sign-in. Someone removed from the group keeps access until the 8-hour session ends. To end one admin's session at once, call <code>POST /admin/api/sessions/revoke</code>. There is no dual approval for manual links.</li>
         <li>The failed-token limit does not stop token guessing by itself, because a valid token always works. Use a long random admin token.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>
         <li>The change feed is poll-only, with no retention or pruning of old events yet. A client that does not poll it may serve a cached answer for up to 15 minutes after a link is revoked.</li>

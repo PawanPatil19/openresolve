@@ -10,8 +10,9 @@ The shared ``settings.admin_token`` can still be pasted at ``/admin/login``, but
 ``settings.admin_token_login`` set; those sessions act as ``admin:token`` and die when the token rotates.
 Failed token pastes are rate-limited per client IP (shared with ``/admin/api`` bearer failures).
 
-The session is an HMAC-signed, HttpOnly, SameSite=Strict cookie. Every POST form carries a CSRF token
-derived from the session nonce. Mutations go through the service layer (imported lazily), then we commit.
+The session is a ``web_session`` row; the HttpOnly, SameSite=Strict cookie holds only its signed id, and
+logout revokes the row. Every POST form carries a CSRF token derived from the session id.
+Mutations go through the service layer (imported lazily), then we commit.
 """
 from __future__ import annotations
 
@@ -142,15 +143,20 @@ def session_valid(sess: dict) -> bool:
     return False
 
 
-def current_session(request: Request) -> dict | None:
-    sess = unsign("session", request.cookies.get(SESSION_COOKIE))
-    if sess is None or not isinstance(sess.get("nonce"), str) or not isinstance(sess.get("actor"), str):
+def current_session(request: Request, db: Session) -> dict | None:
+    """The live admin session (a ``web_session`` row named by the signed cookie), or None."""
+    from openresolve.services.shared_state import load_session
+    signed = unsign("session", request.cookies.get(SESSION_COOKIE))
+    sid = signed.get("sid") if signed else None
+    row = load_session(db, "admin", sid) if isinstance(sid, str) else None
+    if row is None:
         return None
+    sess = {**(row.data or {}), "actor": row.subject, "sid": sid, "nonce": sid}
     return sess if session_valid(sess) else None
 
 
-def require_admin(request: Request) -> dict:
-    sess = current_session(request)
+def require_admin(request: Request, db: Session = Depends(get_db)) -> dict:
+    sess = current_session(request, db)
     if sess is None:
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         raise HTTPException(status_code=303, headers={"Location": f"/admin/login?next={quote(nxt)}"})
@@ -340,14 +346,17 @@ def _secure(request: Request) -> bool:
     return request.url.scheme == "https" or settings.base_url.startswith("https://")
 
 
-def _issue_session(resp: Response, request: Request, *, kind: str, actor: str, name: str) -> None:
-    payload = {"kind": kind, "actor": actor[:128], "name": name[:200], "nonce": secrets.token_urlsafe(16)}
+def _issue_session(resp: Response, request: Request, db: Session, *, kind: str, actor: str, name: str) -> None:
+    """Store a server-side admin session row; the cookie carries only its signed id."""
+    from openresolve.services.shared_state import create_session
+    data = {"kind": kind, "name": name[:200]}
     if kind == "token":
-        payload["tfp"] = _token_fp()
+        data["tfp"] = _token_fp()
     else:
-        payload["afp"] = _rules_fp()
-    resp.set_cookie(SESSION_COOKIE, sign("session", payload, SESSION_TTL), max_age=SESSION_TTL, httponly=True,
-                    samesite="strict", path="/admin", secure=_secure(request))
+        data["afp"] = _rules_fp()
+    sid = create_session(db, "admin", actor[:128], SESSION_TTL, data)
+    resp.set_cookie(SESSION_COOKIE, sign("session", {"sid": sid}, SESSION_TTL), max_age=SESSION_TTL,
+                    httponly=True, samesite="strict", path="/admin", secure=_secure(request))
 
 
 def message(request: Request, db: Session, title: str, text: str, status: int, *,
@@ -443,6 +452,7 @@ def _start_sso(request: Request, db: Session, nxt: str, http) -> Response:
     except oidc.OIDCError:
         return message(request, db, "Sign-in unavailable", "The identity provider could not be reached. "
                        "Try again later.", 502)
+    # No database write here: the state lives in the signed flow cookie until the callback uses it.
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(flow_cookie_name(state), sign("admin-login", {"s": state, "n": nonce, "v": verifier, "next": nxt},
                                             FLOW_TTL),
@@ -455,7 +465,7 @@ def _start_sso(request: Request, db: Session, nxt: str, http) -> Response:
 def login_form(request: Request, next: str = "/admin", sso: int = 0, db: Session = Depends(get_db),
                http=Depends(oidc.http_client)):
     nxt = _safe_next(next)
-    if current_session(request):
+    if current_session(request, db):
         return redirect(nxt)
     if sso or not token_login_enabled():
         return _start_sso(request, db, nxt, http)
@@ -474,9 +484,9 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
         return message(request, db, "Sign-in cancelled", "The identity provider did not sign you in.", 400,
                        action=again)
     flow = unsign("admin-login", request.cookies.get(flow_cookie_name(state))) if state else None
-    from openresolve.auth.session import used_flows
+    from openresolve.services.shared_state import consume_flow
     if (flow is None or not state or not hmac.compare_digest(str(flow.get("s", "")), state)
-            or not used_flows.consume("admin-login:" + state, flow["exp"])):
+            or not consume_flow(db, "admin-login", state, flow["exp"])):
         return message(request, db, "Sign-in expired", "This sign-in link is invalid, expired or was already used.",
                        400, action=again)
     if not code:
@@ -495,7 +505,7 @@ def sso_callback(request: Request, state: str = "", code: str = "", error: str =
     # The session cookie is SameSite=Strict, so a redirect chain that started at the IdP would not send it.
     # A same-site page that moves on by itself does.
     resp = message(request, db, "Signed in", f"Signed in as {name}.", 200, action=(nxt, "Continue"), refresh=nxt)
-    _issue_session(resp, request, kind="sso", actor=actor, name=name)
+    _issue_session(resp, request, db, kind="sso", actor=actor, name=name)
     resp.delete_cookie(flow_cookie_name(state), path=LOGIN_FLOW_PATH)
     return resp
 
@@ -515,7 +525,7 @@ def login(request: Request, token: str = Form(""), next: str = Form("/admin"), d
             return page
         return render(request, db, "login.html", {**ctx, "error": "That token is not valid."}, status=401)
     resp = redirect(_safe_next(next))
-    _issue_session(resp, request, kind="token", actor=TOKEN_ACTOR, name="admin token")
+    _issue_session(resp, request, db, kind="token", actor=TOKEN_ACTOR, name="admin token")
     return resp
 
 
@@ -523,6 +533,8 @@ def login(request: Request, token: str = Form(""), next: str = Form("/admin"), d
 def logout(request: Request, csrf: str = Form(""), db: Session = Depends(get_db),
            sess: dict = Depends(require_admin)):
     check_csrf(sess, csrf)
+    from openresolve.services.shared_state import revoke_session
+    revoke_session(db, sess.get("sid"))  # server-side: the cookie stops working on every replica
     request.state.admin_session = None
     resp = message(request, db, "Signed out", "You are signed out of the admin console.", 200,
                    action=("/admin/login?sso=1" if sso_configured() else "/admin/login", "Sign in again"))

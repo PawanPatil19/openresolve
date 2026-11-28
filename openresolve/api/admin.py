@@ -71,6 +71,10 @@ class ResolveConflictIn(BaseModel):
     reason: str
 
 
+class RevokeSessionsIn(BaseModel):
+    actor: str | None = None  # e.g. "admin:kim@acme.example"; omit to end every admin console session
+
+
 # ---------- serializers ----------
 
 def _ts(v: datetime | None) -> str | None:
@@ -321,3 +325,12 @@ def audit_access(client_id: str | None = None, person_id: str | None = None,
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(AccessLog.id.desc()).limit(limit).offset(offset)).all()
     return _page(limit, offset, total, [access_out(a) for a in rows])
+
+
+# ---------- admin console sessions ----------
+
+@router.post("/sessions/revoke")
+def revoke_admin_sessions(body: RevokeSessionsIn, db: Session = Depends(get_db)):
+    """End admin console sessions at once, on every replica (someone left the admin group, say)."""
+    from openresolve.services.shared_state import revoke_sessions
+    return {"revoked": revoke_sessions(db, "admin", body.actor)}

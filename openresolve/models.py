@@ -199,3 +199,41 @@ class AuthFailure(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     __table_args__ = (Index("ix_auth_failure_scope_ip_at", "scope", "ip", "occurred_at"),)
+
+
+class UsedFlow(Base):
+    """A single-use value (OIDC login state, link nonce) that has been used.
+
+    Nothing is written when a flow starts: the value lives in a signed cookie. The callback inserts the
+    value's hash here. The primary key lets that insert succeed once, on any replica; a duplicate key is
+    a replay. Rows are kept until the value would have expired anyway, then pruned.
+    """
+    __tablename__ = "used_flow"
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(kind, value)
+    kind: Mapped[str] = mapped_column(String(32))
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class WebSession(Base):
+    """Server-side browser session (person ``/me`` or admin console). The cookie holds the signed id;
+    only its hash is stored. Logout sets ``revoked_at``."""
+    __tablename__ = "web_session"
+    id_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(session id)
+    kind: Mapped[str] = mapped_column(String(16))  # person | admin
+    subject: Mapped[str] = mapped_column(String(255))  # person_id, or the admin actor
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_web_session_kind_subject", "kind", "subject"),)
+
+
+class QuotaWindow(Base):
+    """Units used by one client in one one-minute window. The limiter reads the previous window and
+    increments the current one with a conditional UPDATE (sliding-window estimate)."""
+    __tablename__ = "quota_window"
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)  # epoch seconds, multiple of 60
+    n: Mapped[int] = mapped_column(Integer, default=0)

@@ -56,7 +56,7 @@ settle conflicts and read the console.
   attempts are rate-limited per IP, and the token must be at least 32 characters. The person is notified
   through a `person.notify` outbox event. Clients can filter out A1 links with `min_assurance: A2`.
 - **Gap:** group membership is only checked at sign-in, so a removed admin keeps access until the session
-  ends (8 hours) unless the admin rules change. There is no dual approval for manual links. Nothing
+  ends (8 hours) unless the admin rules change or an operator calls `POST /admin/api/sessions/revoke`. There is no dual approval for manual links. Nothing
   delivers `person.notify` yet, so the person does not actually get a message.
 
 ### Malicious self-claim
@@ -122,4 +122,7 @@ An attacker with the SCIM token can create, change and deprovision people.
   encryption key is a local Fernet key, not KMS.
 - **Audit tampering.** **Gap:** the audit tables live in the same database as everything else, with no
   tamper evidence and no retention policy. Anyone with database write access can change them.
-- **Single replica.** **Gap:** OAuth states, quotas and sessions are in memory, so run one replica.
+- **Replay and stolen sessions.** **In place:** login and link states are single-use across replicas (a
+  `used_flow` row per consumed state), sessions are server-side rows that logout revokes, and
+  `POST /admin/api/sessions/revoke` ends admin sessions at once. **Gap:** OIDC discovery and JWKS caches
+  are per process, and syncs are not coordinated across replicas.

@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openresolve.auth import oidc
-from openresolve.auth.session import used_flows
 from openresolve.config import settings
 from openresolve.models import Conflict, Identity, LinkEvent, LinkMethod
 from openresolve.services import audit, lifecycle, linking
@@ -21,7 +20,6 @@ TID = "72f988bf-86f1-41af-91ab-2d7cd011db47"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     oidc.clear_caches()
-    used_flows._seen.clear()
     for name, value in {"oidc_issuer": "", "oidc_client_id": "", "dev_mode": True, "github_oauth_client_id": "",
                         "google_oauth_client_id": "", "microsoft_client_id": "", "github_api_url": GH_API}.items():
         monkeypatch.setattr(settings, name, value)

@@ -93,7 +93,7 @@ clients:
     min_assurance: A2                     # weakest link it accepts
     events: true                          # may read GET /v1/events
     email: false                          # may see email addresses (default false)
-    quota: { per_minute: 600 }            # quota units per rolling minute
+    quota: { per_minute: 600 }            # quota units per 60 seconds (sliding window)
 ```
 
 ## Subject refs
@@ -320,7 +320,7 @@ The Python SDK has a client-side cache for this (`ResolutionCache`); see [python
 
 ## Rate limits
 
-Each client has a quota of `quota.per_minute` units (default 60) over a rolling 60-second window:
+Each client has a quota of `quota.per_minute` units (default 60) over the last 60 seconds:
 
 | Call | Cost |
 |---|---|
@@ -329,7 +329,11 @@ Each client has a quota of `quota.per_minute` units (default 60) over a rolling 
 | `GET /v1/events` | 1 per call |
 
 When a call would exceed the quota it is refused whole with `429` and `Retry-After` (seconds). Throttled
-calls are logged. Quotas are held in process memory, so they are per replica in this release.
+calls are logged. Quotas are counted in the database (`quota_window`), so all replicas share them.
+The last 60 seconds are estimated as a sliding window: the previous calendar minute's count, weighted by
+how much of it is still inside the last 60 seconds, plus the current minute's count. A burst across a
+minute boundary therefore cannot double the limit. `Retry-After` assumes no other traffic from the
+client.
 
 ## Audit
 
