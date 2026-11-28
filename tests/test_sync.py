@@ -1,8 +1,18 @@
 import pytest
 from sqlalchemy import select
 
-from openresolve.models import Identity, LinkMethod, PersonStatus, ProviderAccount, Suggestion
+from openresolve.config import settings
+from openresolve.models import (
+    Identity,
+    LinkEvent,
+    LinkMethod,
+    OutboxEvent,
+    PersonStatus,
+    ProviderAccount,
+    Suggestion,
+)
 from openresolve.providers.base import ProviderAccountRecord, set_providers
+from openresolve.providers.http import ProviderError
 from openresolve.providers.mock_github import MockGitHubProvider
 from openresolve.providers.mock_slack import MockSlackProvider
 from openresolve.services import lifecycle, linking
@@ -21,6 +31,12 @@ class FakeProvider:
 def reset_registry():
     yield
     set_providers(None)
+
+
+@pytest.fixture(autouse=True)
+def trust_slack_emails(monkeypatch):
+    """Most tests here model a Slack provisioned from the IdP; tests of the default turn it off."""
+    monkeypatch.setattr(settings, "slack_emails_from_idp", True)
 
 
 def person(db, subject, given, family, email):
@@ -54,6 +70,138 @@ def test_slack_email_a3_and_hmac_only(db):
     acct = db.scalars(select(ProviderAccount).where(ProviderAccount.external_id == "U1")).one()
     assert isinstance(acct.email_hmac, bytes) and b"alice" not in acct.email_hmac.lower()
     assert [a.external_id for a in linking.unmapped_accounts(db)] == ["U2"]
+
+
+def test_slack_email_untrusted_by_default_is_a0_suggestion(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "zz-handle", verified_email="ALICE@acme.example", display_name="Somebody Else")])})
+    stats = run_sync(db)
+    assert links(db) == []
+    assert (stats["slack"]["linked"], stats["slack"]["suggestions"]) == (0, 1)
+    (s,) = db.scalars(select(Suggestion)).all()
+    assert (s.person_id, s.external_id, s.status, s.score) == (alice.person_id, "U1", "open", 100)
+    assert "OPENRESOLVE_SLACK_EMAILS_FROM_IDP" in s.reason
+    run_sync(db)  # dedupe
+    assert len(db.scalars(select(Suggestion)).all()) == 1
+
+
+def test_slack_email_off_no_duplicate_with_name_suggestion(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example", display_name="Alice Chen")])})
+    run_sync(db)
+    assert links(db) == []
+    (s,) = db.scalars(select(Suggestion)).all()
+    assert "Slack profile email" in s.reason
+
+
+def test_slack_email_turned_off_revokes_earlier_a3_links(db, monkeypatch):
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    bob = person(db, "00u2", "Bob", "Li", "bob@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example"),
+        sl("U2", "bob", verified_email="bob@acme.example")])})
+    run_sync(db)
+    assert len(links(db)) == 2
+    # An admin link on Slack is not based on the email rule and must stay.
+    linking.revoke_identity(db, linking.active_link(db, "slack", "T0ACME", "U2").identity_id,
+                            actor="test", reason="reset")
+    linking.link_identity(db, person_id=bob.person_id, provider="slack", tenant="T0ACME", external_id="U2",
+                          handle="bob", method=LinkMethod.admin_manual, actor="admin:console", reason="call")
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    stats = run_sync(db)
+    assert (stats["slack"]["revoked"], stats["slack"]["suggestions"]) == (1, 1)
+    (kept,) = links(db)
+    assert kept.person_id == bob.person_id and kept.link_method == LinkMethod.admin_manual
+    revoked = db.scalars(select(Identity).where(Identity.external_id == "U1")).one()
+    assert revoked.revoked_at is not None
+    ev = db.scalars(select(LinkEvent).where(LinkEvent.identity_id == revoked.identity_id,
+                                            LinkEvent.action == "revoked")).one()
+    assert "OPENRESOLVE_SLACK_EMAILS_FROM_IDP" in ev.reason
+    assert db.scalars(select(OutboxEvent).where(OutboxEvent.type == "identity.revoked")).all()
+    (s,) = db.scalars(select(Suggestion)).all()
+    assert (s.person_id, s.external_id, s.status, s.score) == (alice.person_id, "U1", "open", 100)
+    assert "re" in s.reason.lower() and "Revoked" in s.reason
+    # Idempotent: nothing more happens on the next run.
+    stats = run_sync(db)
+    assert (stats["slack"]["revoked"], stats["slack"]["suggestions"]) == (0, 0)
+
+
+def test_slack_untrusted_revoke_skipped_on_failed_listing(db, monkeypatch):
+    person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example")])})
+    run_sync(db)
+
+    class Broken:
+        name, tenant = "slack", "T0ACME"
+
+        def list_accounts(self):
+            raise ProviderError("slack: boom")
+    set_providers({"slack": Broken()})
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    assert run_sync(db)["slack"]["aborted"] is True
+    assert len(links(db)) == 1
+
+
+def test_trust_flag_parameter_overrides_setting(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"slack": FakeProvider("slack", "T0ACME", [
+        sl("U1", "alice", verified_email="alice@acme.example")])})
+    run_sync(db, trust_slack_emails=True)
+    (ident,) = links(db)
+    assert ident.person_id == alice.person_id and ident.assurance.value == "A3"
+
+
+def test_env_bool(monkeypatch):
+    from openresolve.config import Settings, env_bool
+    name = "OPENRESOLVE_SLACK_EMAILS_FROM_IDP"
+    monkeypatch.delenv(name, raising=False)
+    assert Settings().slack_emails_from_idp is False
+    for on in ("1", "true", "TRUE", "yes", "On", " on "):
+        monkeypatch.setenv(name, on)
+        assert Settings().slack_emails_from_idp is True
+    for off in ("0", "false", "No", "OFF", ""):
+        monkeypatch.setenv(name, off)
+        assert Settings().slack_emails_from_idp is False
+    monkeypatch.setenv(name, "ture")
+    with pytest.raises(ValueError, match=name):
+        Settings()
+    monkeypatch.setenv("X_TEST_BOOL", "maybe")
+    with pytest.raises(ValueError):
+        env_bool("X_TEST_BOOL")
+    assert env_bool("X_TEST_UNSET_BOOL", default=True) is True
+
+
+def test_seed_trusts_demo_slack_without_touching_settings(db, monkeypatch):
+    from openresolve.seed import seed
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    seen = []
+    real = MockSlackProvider.list_accounts
+
+    def spy(self):
+        seen.append(settings.slack_emails_from_idp)
+        return real(self)
+    monkeypatch.setattr(MockSlackProvider, "list_accounts", spy)
+    seed(db)
+    assert seen == [False]  # the global setting is never flipped
+    alice = linking.active_link(db, "slack", "T0ACME", "U0ALICE")
+    assert alice is not None and alice.assurance.value == "A3"
+
+
+def test_slack_email_setting_does_not_change_directory_rule(db, monkeypatch):
+    monkeypatch.setattr(settings, "slack_emails_from_idp", False)
+    alice = person(db, "00u1", "Alice", "Chen", "alice@acme.example")
+    set_providers({"google": FakeProvider("google", "acme.com", [ProviderAccountRecord(
+        provider="google", tenant="acme.com", external_id="g1", handle="alice@acme.example",
+        verified_email="alice@acme.example")])})
+    run_sync(db)
+    (ident,) = links(db)
+    assert ident.person_id == alice.person_id and ident.assurance.value == "A3"
 
 
 def test_github_saml_a3(db):

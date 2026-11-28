@@ -54,7 +54,7 @@
       <h1 id="overview">Documentation</h1>
       <p>OpenResolve is an open-source, self-hosted identity resolution API and Python SDK. It answers one question for your code: <em>who is this person in that tool?</em> For example, CI fails for GitHub user <code>1001</code>, so which Slack user should get the DM?</p>
       <p>People come from your IdP. Their accounts in GitHub, Slack, Google and Microsoft are linked on immutable IDs, each link carries an assurance level, and answers are served through a purpose-scoped, quota-limited, audited API.</p>
-      <div class="note">OpenResolve is an early MVP and is not production-ready yet. See <a href="#status">Status and gaps</a>.</div>
+      <div class="note">OpenResolve is alpha software, an early MVP, and is not production-ready yet. See <a href="#status">Status and gaps</a>.</div>
 
       <h2 id="quickstart">Quickstart</h2>
       <p>You need Python 3.11 or newer. This runs on SQLite with mock providers and a seeded demo company of 12 people.</p>
@@ -104,11 +104,12 @@ pip install "openresolve @ git+https://github.com/PawanPatil19/openresolve"</pre
 
 client = Client("https://openresolve.internal", token="...", purpose="ci-failure-notification")
 
-r = client.resolve("github:12345", to="slack")     <span class="c"># Resolution | None</span>
+r = client.resolve("github:1001", to="slack")      <span class="c"># Resolution | None</span>
 if r is not None:
     r.ref           <span class="c"># "slack:T0ACME:U0XYZ"  stable, immutable</span>
     r.external_id   <span class="c"># "U0XYZ"  address people by this, never by handle</span>
-    r.handle        <span class="c"># "alice"  display only, may change</span>
+    r.handle        <span class="c"># "alice"  display only, may change; never an email</span>
+    r.email         <span class="c"># None  unless your client may see emails</span>
     r.assurance     <span class="c"># Assurance.A3</span>
     r.fresh_until   <span class="c"># UTC datetime the answer is guaranteed until</span>
 
@@ -165,10 +166,13 @@ steps:
 <pre>{
   "ref": "slack:T0ACME:U0ALICE",
   "handle": "alice",
+  "email": null,
   "assurance": "A3",
   "fresh_until": "2026-11-28T06:00:00Z"
 }</pre>
-      <p>Cache the answer until <code>fresh_until</code> at most.</p>
+      <p>Cache the answer until <code>fresh_until</code> at most. That is up to 15 minutes. Until then a cached answer can outlive a revoked link or an offboarded person, unless you poll the <a href="#events">change feed</a>.</p>
+      <h3 id="emails">Emails</h3>
+      <p><code>handle</code> is never an email address. A handle that contains <code>@</code>, as for most Google and Microsoft accounts, is <code>null</code>. GitHub logins and Slack usernames come back as before. A client that needs the address, for example to send mail, can be given <code>email: true</code> in the clients file. Its answers then carry the directory-verified address in a separate <code>email</code> field: the Google primary email, or the Entra mailbox of a member. It is never a user principal name or a guest's address, and it is <code>null</code> when sync has not verified one. For every other client <code>email</code> is <code>null</code>.</p>
       <p>From Python, use the <a href="#sdk">SDK</a> instead of calling this endpoint by hand.</p>
 
       <h2 id="batch">Batch resolve</h2>
@@ -177,7 +181,7 @@ steps:
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H "Content-Type: application/json" \
   -d '{"to":"slack","purpose":"ci-failure-notification","subjects":["github:1001","github:1002"]}'
 
-{"results": [{"ref":"slack:T0ACME:U0ALICE","handle":"alice","assurance":"A3","fresh_until":"..."}, null]}</pre>
+{"results": [{"ref":"slack:T0ACME:U0ALICE","handle":"alice","email":null,"assurance":"A3","fresh_until":"..."}, null]}</pre>
       <p>If the client may not resolve this provider pair or purpose at all, the whole request gets the uniform 404.</p>
 
       <h2 id="events">Change feed</h2>
@@ -244,12 +248,14 @@ steps:
       - { from: github, to: google }
     min_assurance: A2
     events: true                         <span class="c"># may read GET /v1/events</span>
+    email: false                         <span class="c"># may see email addresses (default false)</span>
     quota: { per_minute: 600 }</pre>
       <ul>
         <li><strong>purposes</strong>: the only <code>purpose</code> values this client may send.</li>
         <li><strong>allow</strong>: the provider pairs it may resolve.</li>
         <li><strong>min_assurance</strong>: the lowest link level it will ever receive.</li>
         <li><strong>events</strong>: whether it may read the change feed.</li>
+        <li><strong>email</strong>: whether its answers include email addresses. Off by default. See <a href="#emails">Emails</a>.</li>
         <li><strong>quota</strong>: requests per minute. Each batch subject counts as one.</li>
       </ul>
 
@@ -262,7 +268,7 @@ steps:
         <thead><tr><th>Provider</th><th>Env vars</th><th>Permissions</th></tr></thead>
         <tbody>
           <tr><td>GitHub</td><td><code>OPENRESOLVE_GITHUB_ORG</code>, <code>OPENRESOLVE_GITHUB_TOKEN</code>, <code>OPENRESOLVE_GITHUB_API_URL</code> (GHES)</td><td><code>read:org</code>, plus <code>admin:org</code> for SAML identities. Or a GitHub App with Members: read.</td></tr>
-          <tr><td>Slack</td><td><code>OPENRESOLVE_SLACK_TEAM</code>, <code>OPENRESOLVE_SLACK_BOT_TOKEN</code></td><td>Bot scopes <code>users:read</code>, <code>users:read.email</code>.</td></tr>
+          <tr><td>Slack</td><td><code>OPENRESOLVE_SLACK_TEAM</code>, <code>OPENRESOLVE_SLACK_BOT_TOKEN</code>, <code>OPENRESOLVE_SLACK_EMAILS_FROM_IDP</code> (default off)</td><td>Bot scopes <code>users:read</code>, <code>users:read.email</code>.</td></tr>
           <tr><td>Google Workspace</td><td><code>OPENRESOLVE_GOOGLE_TENANT</code>, <code>OPENRESOLVE_GOOGLE_DIRECTORY_TOKEN</code></td><td><code>admin.directory.user.readonly</code> through domain-wide delegation.</td></tr>
           <tr><td>Microsoft Entra ID</td><td><code>OPENRESOLVE_MICROSOFT_TENANT</code>, <code>OPENRESOLVE_MICROSOFT_CLIENT_ID</code>, <code>OPENRESOLVE_MICROSOFT_CLIENT_SECRET</code></td><td><code>User.Read.All</code> application permission with admin consent.</td></tr>
         </tbody>
@@ -270,7 +276,7 @@ steps:
       <p>A live provider missing a credential aborts only its own sync, with an error naming the env var. A listing that fails part-way is discarded before anything is written, so a partial listing never revokes links. Sync also refuses to revoke when more than 20% of known accounts vanish in one run.</p>
       <h3>When an email counts as A3</h3>
       <ul>
-        <li><strong>Slack</strong>: only when Slack is provisioned from your IdP, and only for full members. Guests and Slack Connect users sync with no email.</li>
+        <li><strong>Slack</strong>: only when you set <code>OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1</code>, and only for full members. Set it only if Slack is provisioned from your IdP (SAML SSO and SCIM), so people cannot change their own Slack email. OpenResolve cannot check this for you. With the setting off, the default, a matching Slack email becomes an A0 suggestion that an admin confirms or dismisses, and the next sync revokes Slack A3 links made earlier under this rule, leaving an A0 suggestion for each so an admin can re-approve it. If your Slack is provisioned from the IdP, set the setting before you upgrade. Guests and Slack Connect users sync with no email either way. The demo seed turns the setting on, because its Slack stands for an IdP-provisioned workspace.</li>
         <li><strong>Google and Microsoft</strong>: the directory email must match exactly one active person. When the IdP is Google or the same Entra tenant, the account ID must also match the person's IdP subject.</li>
       </ul>
 
@@ -313,18 +319,20 @@ steps:
         <li>A request may raise the client's assurance floor but never lower it.</li>
         <li>Frozen, revoked, suspended and deprovisioned records are never resolvable.</li>
         <li>Emails are stored only as a keyed HMAC for matching and as encrypted ciphertext.</li>
+        <li>Resolve answers never put an email in <code>handle</code>. Only clients with <code>email: true</code> get an <code>email</code> field. The access log and change feed hold refs only.</li>
         <li>Every lookup is written to <code>access_log</code> with client, purpose and result, and every link change to <code>link_event</code>.</li>
         <li>The OAuth link <code>state</code> is signed, single-use, expires after 10 minutes and is bound to the signed-in person.</li>
       </ul>
+      <p>The <a href="https://github.com/PawanPatil19/openresolve/blob/main/docs/threat-model.md">threat model</a> lists the assets, the main threats and which ones still have gaps. To report a vulnerability, follow <a href="https://github.com/PawanPatil19/openresolve/blob/main/SECURITY.md">SECURITY.md</a>: use GitHub's private "Report a vulnerability" form, not a public issue.</p>
 
       <h2 id="status">Status and gaps</h2>
-      <p>OpenResolve is an early MVP. The main gaps before production use:</p>
+      <p>OpenResolve is alpha software (version <code>0.1.0a1</code>), an early MVP. Expect breaking changes. The main gaps before production use:</p>
       <ul>
         <li>Workload OIDC is built for GitHub Actions. Other issuers, such as GKE, use the same <code>oidc</code> block if they publish discovery and JWKS. The tests use a fake issuer, not GitHub itself.</li>
         <li>In-memory states, quotas and sessions limit it to one replica.</li>
         <li>The admin console uses one shared token, with no admin SSO or dual approval.</li>
         <li>Email encryption uses a local Fernet key rather than KMS.</li>
-        <li>The change feed is poll-only, with no retention or pruning of old events yet.</li>
+        <li>The change feed is poll-only, with no retention or pruning of old events yet. A client that does not poll it may serve a cached answer for up to 15 minutes after a link is revoked.</li>
         <li>The public API is <code>v1</code> but still pre-1.0: fields may be added.</li>
         <li>Not built yet: push delivery of events (webhooks or Pub/Sub), SDKs for languages other than Python, Jira, PagerDuty and GitLab providers, OPA/Cedar policy.</li>
       </ul>
@@ -334,8 +342,8 @@ steps:
 
   <footer>
     <div class="wrap">
-      <span>OpenResolve · Apache-2.0</span>
-      <span><a href="/">Home</a> · <a href="https://github.com/PawanPatil19/openresolve">GitHub</a></span>
+      <span>OpenResolve · <a href="https://github.com/PawanPatil19/openresolve/blob/main/LICENSE">Apache-2.0</a> · <a href="#status">Alpha</a></span>
+      <span><a href="/">Home</a> · <a href="https://github.com/PawanPatil19/openresolve">GitHub</a> · <a href="https://github.com/PawanPatil19/openresolve/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/PawanPatil19/openresolve/blob/main/LICENSE">License</a></span>
     </div>
   </footer>
 </body>

@@ -18,4 +18,5 @@ body=$(curl -sf localhost:8765/v1/resolve \
   || { echo "resolve failed"; cat server.log; exit 1; }
 echo "$body"
 echo "$body" | grep -q '"ref":"slack:T0ACME:U0ALICE"' || { echo "unexpected answer"; exit 1; }
+echo "$body" | grep -q '"assurance":"A3"' || { echo "expected an A3 answer (the seed trusts the demo Slack's emails)"; exit 1; }
 echo "installed-package smoke test passed"

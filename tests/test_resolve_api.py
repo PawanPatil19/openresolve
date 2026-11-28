@@ -7,7 +7,18 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from openresolve.api import resolve as resolve_api
-from openresolve.models import AccessLog, Assurance, Identity, IdentityState, LinkMethod, Person, PersonStatus
+from openresolve.crypto import email_hmac, encrypt
+from openresolve.models import (
+    AccessLog,
+    Assurance,
+    Identity,
+    IdentityState,
+    LinkMethod,
+    Person,
+    PersonStatus,
+    PiiVault,
+    ProviderAccount,
+)
 from openresolve.services.anomaly import scan_signals
 from openresolve.services.policy import Client, ClientRegistry, load_registry, set_registry
 from openresolve.services.quotas import SlidingWindowLimiter, set_limiter
@@ -276,3 +287,127 @@ def test_anomaly_quiet_for_normal_traffic(api, db):
     for _ in range(25):
         api.post("/v1/resolve", json=body(), headers=CI)
     assert scan_signals(db) == []
+
+
+# --- emails -----------------------------------------------------------------------------------
+
+def _email_client(email: bool) -> dict[str, str]:
+    allow = frozenset({("github", "google"), ("github", "microsoft"), ("github", "slack")})
+    set_registry(ClientRegistry([Client(id="mailer", purposes=frozenset({"p"}), allow=allow,
+                                        dev_token="mailer-token", email=email)]))
+    return {"Authorization": "Bearer mailer-token"}
+
+
+def _account(db, provider, tenant, external_id, handle, verified_email=None):
+    db.add(ProviderAccount(provider=provider, tenant=tenant, external_id=external_id, handle=handle,
+                           email_hmac=email_hmac(verified_email) if verified_email else None))
+
+
+def _seed_mail_person(db, *, ms_mail="alice@acme.onmicrosoft.com"):
+    """Alice with a Google account (primary email verified by sync) and an Entra member account."""
+    p = seed_alice(db)
+    db.add(PiiVault(person_id=p.person_id, email_hmac=email_hmac("alice@acme.com"),
+                    email_ciphertext=encrypt("alice@acme.com")))
+    link(db, p, "google", "1048712", tenant="acme.com", handle="alice@acme.com")
+    _account(db, "google", "acme.com", "1048712", "alice@acme.com", verified_email="alice@acme.com")
+    link(db, p, "microsoft", "oid-1", tenant="tid-1", handle="alice@acme.onmicrosoft.com")
+    _account(db, "microsoft", "tid-1", "oid-1", "alice@acme.onmicrosoft.com", verified_email=ms_mail)
+    db.commit()
+    return p
+
+
+def _resolve(api, h, to):
+    r = api.post("/v1/resolve", json={**body(purpose="p"), "to": to}, headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("to", ["google", "microsoft"])
+def test_email_handle_hidden_by_default(api, db, to):
+    _seed_mail_person(db)
+    h = _email_client(email=False)
+    r = api.post("/v1/resolve", json={**body(purpose="p"), "to": to}, headers=h)
+    assert r.status_code == 200
+    assert (r.json()["handle"], r.json()["email"]) == (None, None)
+    assert "@" not in r.text
+    rb = api.post("/v1/resolve:batch", json=batch(["github:12345"], purpose="p", to=to), headers=h)
+    assert rb.status_code == 200 and rb.json()["results"][0] is not None
+    assert "@" not in rb.text
+
+
+@pytest.mark.parametrize(("to", "addr"), [("google", "alice@acme.com"),
+                                          ("microsoft", "alice@acme.onmicrosoft.com")])
+def test_email_field_for_allowed_client(api, db, to, addr):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    data = api.post("/v1/resolve", json={**body(purpose="p"), "to": to}, headers=h).json()
+    assert (data["handle"], data["email"]) == (None, addr)
+    rb = api.post("/v1/resolve:batch", json=batch(["github:12345"], purpose="p", to=to), headers=h)
+    [res] = rb.json()["results"]
+    assert (res["handle"], res["email"]) == (None, addr)
+
+
+def test_microsoft_email_is_the_mailbox_not_the_upn(api, db):
+    # UPN differs from the mailbox; the mailbox is the person's IdP email, so it can be recovered.
+    _seed_mail_person(db, ms_mail="alice@acme.com")
+    data = _resolve(api, _email_client(email=True), "microsoft")
+    assert (data["handle"], data["email"]) == (None, "alice@acme.com")
+
+
+def test_microsoft_unknown_mailbox_gives_no_email(api, db):
+    # Mailbox differs from both the UPN and the person's email: its plaintext is not stored, so null.
+    _seed_mail_person(db, ms_mail="a.chen@acme.com")
+    data = _resolve(api, _email_client(email=True), "microsoft")
+    assert (data["handle"], data["email"]) == (None, None)
+
+
+def test_microsoft_guest_gives_no_email(api, db):
+    p = seed_alice(db)
+    upn = "alice_gmail.com#EXT#@acme.onmicrosoft.com"
+    link(db, p, "microsoft", "oid-g", tenant="tid-1", handle=upn)
+    _account(db, "microsoft", "tid-1", "oid-g", upn)  # sync records no verified email for guests
+    db.commit()
+    data = _resolve(api, _email_client(email=True), "microsoft")
+    assert (data["handle"], data["email"]) == (None, None)
+
+
+def test_self_claimed_account_without_directory_record_gives_no_email(api, db):
+    p = seed_alice(db)
+    link(db, p, "google", "g-personal", tenant="consumer", handle="alice.codes@gmail.com")
+    db.commit()
+    data = _resolve(api, _email_client(email=True), "google")
+    assert (data["handle"], data["email"]) == (None, None)
+
+
+def test_non_email_microsoft_handle_is_kept(api, db):
+    p = seed_alice(db)
+    link(db, p, "microsoft", "oid-2", tenant="9188040d", handle="+15550100")  # phone preferred_username
+    db.commit()
+    data = _resolve(api, _email_client(email=False), "microsoft")
+    assert (data["handle"], data["email"]) == ("+15550100", None)
+
+
+def test_non_email_handles_unchanged(api, db):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    data = api.post("/v1/resolve", json=body(purpose="p"), headers=h).json()
+    assert (data["handle"], data["email"]) == ("alice", None)
+
+
+def test_email_like_handle_on_other_provider_hidden(api, db):
+    p = make_person(db)
+    link(db, p, "github", "12345")
+    link(db, p, "slack", "U0XYZ", handle="alice@acme.com")  # e.g. typed in by an admin
+    db.commit()
+    data = api.post("/v1/resolve", json=body(), headers=CI).json()
+    assert (data["handle"], data["email"]) == (None, None)
+    h = _email_client(email=True)  # not passed on as an email either
+    data = api.post("/v1/resolve", json=body(purpose="p"), headers=h).json()
+    assert (data["handle"], data["email"]) == (None, None)
+
+
+def test_access_log_has_no_email(api, db):
+    _seed_mail_person(db)
+    h = _email_client(email=True)
+    assert api.post("/v1/resolve", json={**body(purpose="p"), "to": "google"}, headers=h).status_code == 200
+    assert [row.subject_ref for row in logs(db)] == ["github:acme:12345"]

@@ -2,7 +2,7 @@
 
 A real client implements the same ``Provider`` protocol by paging ``users.list`` (scope ``users:read`` +
 ``users:read.email``): ``id`` -> external_id, ``name`` -> handle, ``profile.email`` -> verified_email
-(IdP-managed when Slack SSO/SCIM is on), ``is_bot``, ``deleted``.
+(trusted for A3 only with ``OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1``), ``is_bot``, ``deleted``.
 """
 from openresolve.config import settings
 from openresolve.providers.base import ProviderAccountRecord

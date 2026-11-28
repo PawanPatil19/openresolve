@@ -30,19 +30,22 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <span class="eyebrow">Open source · Apache-2.0 · Self-hosted</span>
+        <div class="hero-tags">
+          <span class="eyebrow">Open source · <a href="https://github.com/PawanPatil19/openresolve/blob/main/LICENSE">Apache-2.0</a> · Self-hosted</span>
+          <a class="badge" href="/docs#status" title="Early release: read the status and known gaps">Alpha</a>
+        </div>
         <h1>Who is this person in that tool?</h1>
         <p class="lead">OpenResolve maps one person across GitHub, Slack, Google, Microsoft and your IdP on immutable IDs. Your code asks a single question through a REST API or the Python SDK and gets a trustworthy, audited answer.</p>
         <div class="cta">
           <a class="btn primary" href="/docs#quickstart">Get started</a>
           <a class="btn" href="https://github.com/PawanPatil19/openresolve">View on GitHub</a>
         </div>
-<pre><span class="c"># CI failed for GitHub user 12345. Which Slack user gets the DM?</span>
+<pre><span class="c"># CI failed for GitHub user 1001. Which Slack user gets the DM?</span>
 from openresolve import Client
 
 client = Client("https://openresolve.internal", token="...",
                 purpose="ci-failure-notification")
-person = client.resolve("github:12345", to="slack")  <span class="c"># None if no answer</span>
+person = client.resolve("github:1001", to="slack")  <span class="c"># None if no answer</span>
 
 if person:
     person.ref        <span class="c"># "slack:T0ACME:U0ALICE"</span>
@@ -110,7 +113,7 @@ if person:
           <div class="card"><div class="icon">A3</div><h3>Assurance levels</h3><p>Every answer says how it was linked. Clients set a minimum, and a request can raise that floor but never lower it.</p></div>
           <div class="card"><div class="icon">⌁</div><h3>Scoped, not listed</h3><p>Clients resolve one subject for a declared purpose. Not-found and not-permitted return the same 404, so nobody can enumerate the directory.</p></div>
           <div class="card"><div class="icon">⎘</div><h3>Audit everything</h3><p>Every link change and every lookup is recorded. People can see which tools resolved them on their own <code>/me</code> page.</p></div>
-          <div class="card"><div class="icon">⏻</div><h3>Offboarding cascade</h3><p>Deprovisioning in the IdP revokes every link at once and publishes a <code>person.deprovisioned</code> event on the change feed.</p></div>
+          <div class="card"><div class="icon">⏻</div><h3>Offboarding cascade</h3><p>Deprovisioning in the IdP revokes every link at once and publishes a <code>person.deprovisioned</code> event on the change feed. A client that caches can still use an old answer until its <code>fresh_until</code>, up to 15 minutes, unless it polls the feed.</p></div>
           <div class="card"><div class="icon">⚑</div><h3>Conflicts freeze</h3><p>A second claim on an account freezes the link and sends it to a review queue instead of guessing.</p></div>
         </div>
       </div>
@@ -125,7 +128,7 @@ if person:
             <li><strong>Purpose-scoped clients.</strong> Each client is allowed specific provider pairs and purposes in a clients file you keep in Git.</li>
             <li><strong>No secrets in CI.</strong> A GitHub Actions job signs in with its OIDC token. The clients file says which repositories and branches count as which client.</li>
             <li><strong>Quotas per client.</strong> Over-limit requests get <code>429</code> with <code>Retry-After</code>.</li>
-            <li><strong>Caching that stays correct.</strong> Every answer carries <code>fresh_until</code>, and the <code>/v1/events</code> feed tells your code when to drop a cached answer early.</li>
+            <li><strong>Caching that stays correct.</strong> Every answer carries <code>fresh_until</code>, and the <code>/v1/events</code> feed tells your code when to drop a cached answer early. Be aware: a client may keep a cached answer until <code>fresh_until</code> (up to 15 minutes), even after the person is offboarded, unless it polls <code>/v1/events</code>.</li>
             <li><strong>Batteries in the SDK.</strong> Typed sync and async clients with retries, backoff, an LRU cache and revocation sync. Its only dependency is <code>httpx</code>.</li>
           </ul>
         </div>
@@ -142,7 +145,7 @@ from openresolve import Client
 with Client(os.environ["OPENRESOLVE_URL"],
             token=os.environ["OPENRESOLVE_TOKEN"],
             purpose="ci-failure-notification") as client:
-    person = client.resolve("github:12345", to="slack",
+    person = client.resolve("github:1001", to="slack",
                             min_assurance="A2")
     if person is None:
         ...  # not linked, or not permitted
@@ -151,9 +154,9 @@ with Client(os.environ["OPENRESOLVE_URL"],
 <pre class="panel" id="p-batch" role="tabpanel" aria-labelledby="t-batch" hidden>client = Client(url, token=token, purpose="ci-failure-notification")
 
 results = client.resolve_many(
-    ["github:12345", "github:67890"], to="slack"
+    ["github:1001", "github:1004"], to="slack"
 )
-<span class="c"># {"github:12345": Resolution(...), "github:67890": None}</span>
+<span class="c"># {"github:1001": Resolution(...), "github:1004": None}</span>
 
 <span class="c"># With events: true for this client, poll every 30-60s</span>
 <span class="c"># to evict revoked answers from the cache</span>
@@ -177,12 +180,12 @@ steps:
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "from": "github:12345",
+    "from": "github:1001",
     "to": "slack",
     "purpose": "ci-failure-notification"
   }'
 
-{"ref":"slack:T0ACME:U0ALICE","handle":"alice",
+{"ref":"slack:T0ACME:U0ALICE","handle":"alice","email":null,
  "assurance":"A3","fresh_until":"..."}</pre>
         </div>
       </div>
@@ -197,7 +200,7 @@ steps:
             <thead><tr><th>Provider</th><th>Account ID</th><th>Linked as</th></tr></thead>
             <tbody>
               <tr><td>GitHub (org or GHES)</td><td><code>databaseId</code></td><td>A3 via SAML identity, A2 via OAuth</td></tr>
-              <tr><td>Slack</td><td>user <code>id</code></td><td>A3 when Slack is provisioned from the IdP</td></tr>
+              <tr><td>Slack</td><td>user <code>id</code></td><td>A3 from the profile email only if you set <code>OPENRESOLVE_SLACK_EMAILS_FROM_IDP=1</code> (Slack provisioned from the IdP). Otherwise an A0 suggestion for an admin.</td></tr>
               <tr><td>Google Workspace and Gmail</td><td>user <code>id</code> / OIDC <code>sub</code></td><td>A3 directory match, A2 via OAuth</td></tr>
               <tr><td>Microsoft Entra ID and Outlook</td><td>object <code>id</code> / OIDC <code>oid</code></td><td>A3 directory match, A2 via OAuth</td></tr>
               <tr><td>Your IdP (Okta, Entra, Google)</td><td>SCIM <code>externalId</code></td><td>Source of truth for people</td></tr>
@@ -238,8 +241,8 @@ OPENRESOLVE_DEV_MODE=1 uvicorn openresolve.main:app --port 8000</pre>
 
   <footer>
     <div class="wrap">
-      <span>OpenResolve · Apache-2.0 · Early MVP, not production-ready yet</span>
-      <span><a href="/docs">Docs</a> · <a href="https://github.com/PawanPatil19/openresolve">GitHub</a> · <a href="https://github.com/PawanPatil19/openresolve/issues">Issues</a></span>
+      <span>OpenResolve · <a href="https://github.com/PawanPatil19/openresolve/blob/main/LICENSE">Apache-2.0</a> · <a href="/docs#status">Alpha</a>, not production-ready yet</span>
+      <span><a href="/docs">Docs</a> · <a href="https://github.com/PawanPatil19/openresolve">GitHub</a> · <a href="https://github.com/PawanPatil19/openresolve/issues">Issues</a> · <a href="https://github.com/PawanPatil19/openresolve/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/PawanPatil19/openresolve/blob/main/LICENSE">License</a></span>
     </div>
   </footer>
   <script src="/assets/site.js" defer></script>

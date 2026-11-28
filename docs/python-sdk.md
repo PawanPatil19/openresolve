@@ -31,7 +31,8 @@ if r is not None:
     r.provider      # "slack"
     r.tenant        # "T0ACME"
     r.external_id   # "U0XYZ"   address people by this, never by handle
-    r.handle        # "alice"   display only; may change or be reused
+    r.handle        # "alice"   display only; may change or be reused; never an email
+    r.email         # None      set only if the server lets this client see emails
     r.assurance     # Assurance.A3
     r.fresh_until   # datetime (UTC) the answer is guaranteed until
 
@@ -98,8 +99,14 @@ connection pool and the cache.
 ### `Resolution`
 
 `Resolution` is a frozen dataclass: `ref`, `provider`, `tenant` (`None` only if the server returned
-a two-part ref), `external_id`, `handle` (`str | None`), `assurance` (`Assurance`) and
-`fresh_until` (an aware UTC `datetime`). `is_fresh(now=None)` returns `True` until `fresh_until`.
+a two-part ref), `external_id`, `handle` (`str | None`), `assurance` (`Assurance`),
+`fresh_until` (an aware UTC `datetime`) and `email` (`str | None`). `is_fresh(now=None)` returns `True`
+until `fresh_until`.
+
+`handle` is never an email address: a handle that contains `@`, as for most Google and Microsoft
+accounts, is `None`. `email` is the directory-verified address (Google primary email, Entra mailbox of a
+member) and is set only when your client has `email: true` in the server's clients file and sync has
+verified one; otherwise it is `None`. See [Emails](api.md#emails).
 
 ### `RevocationEvent`
 
@@ -213,7 +220,7 @@ Any HTTP client works. Send a bearer token and JSON:
 curl -s https://openresolve.internal/v1/resolve \
   -H "Authorization: Bearer $OPENRESOLVE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"from":"github:12345","to":"slack","purpose":"ci-failure-notification"}'
-# 200 {"ref":"slack:T0ACME:U0XYZ","handle":"alice","assurance":"A3","fresh_until":"2026-11-28T12:15:00Z"}
+# 200 {"ref":"slack:T0ACME:U0XYZ","handle":"alice","email":null,"assurance":"A3","fresh_until":"2026-11-28T12:15:00Z"}
 # 404 {"detail":"not_found"}
 
 # Up to 50 subjects; results in request order, null for no answer
